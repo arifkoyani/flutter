@@ -192,7 +192,7 @@ class LevelsData {
   }
 
   static final List<PuzzleLevel> levels = [
-    // Level 1: First Steps (Dense non-overlapping arrows across the cube)
+    // Level one: First Steps (Dense non-overlapping arrows across the cube)
     PuzzleLevel(
       id: 1,
       name: 'First Steps',
