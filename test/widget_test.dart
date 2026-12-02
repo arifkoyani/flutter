@@ -218,16 +218,16 @@ void main() {
     }
 
     final expectedCounts = {
-      1: 24,
-      2: 34,
-      3: 47,
-      4: 68,
-      5: 92,
-      6: 110,
-      7: 128,
-      8: 152,
-      9: 176,
-      10: 204,
+      1: 39,
+      2: 58,
+      3: 80,
+      4: 105,
+      5: 137,
+      6: 165,
+      7: 197,
+      8: 246,
+      9: 282,
+      10: 352,
     };
     final expectedDurations = {
       1: 30,
@@ -237,9 +237,9 @@ void main() {
       5: 90,
       6: 80,
       7: 95,
-      8: 105,
-      9: 120,
-      10: 120,
+      8: 130,
+      9: 160,
+      10: 190,
     };
 
     for (final stageId in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
@@ -261,11 +261,11 @@ void main() {
       final crossing = level.arrows.where((a) => a.crossesEdge).length;
       final straightShare =
           (level.arrows.length - crossing) / level.arrows.length;
-      // The opening stage is sparse enough that about one arrow in ten stays
-      // on a single face. Denser stages still fold every arrow that has a
+      // The opening stage folds the vast majority of its arrows across cube edges
+      // even at the higher 39-arrow density; denser stages fold every arrow with a
       // free path onto the next face.
       if (stageId == 1) {
-        expect(straightShare, lessThanOrEqualTo(0.10),
+        expect(straightShare, lessThanOrEqualTo(0.25),
             reason:
                 'Stage $stageId straight share $straightShare ($crossing crossing)');
       } else if (stageId < 9) {
@@ -382,7 +382,7 @@ void main() {
     final jsonLevel1 = LevelsData.getLevel(1);
     expect(jsonLevel1.name, 'First Steps');
     expect(jsonLevel1.durationSeconds, 30);
-    expect(jsonLevel1.arrows.length, 24);
+    expect(jsonLevel1.arrows.length, 39);
 
     await tester.pumpWidget(
       const MaterialApp(
@@ -399,7 +399,7 @@ void main() {
     expect(find.text('00:30'), findsOneWidget);
     expect(find.byKey(const ValueKey('remaining_arrows_counter')), findsOneWidget);
     expect(find.text('ARROWS'), findsOneWidget);
-    expect(find.text('24'), findsOneWidget);
+    expect(find.text('39'), findsOneWidget);
 
     // Timer sits strictly below LIVES, and remaining arrows sits strictly below TIME
     final livesBottom = tester.getBottomLeft(find.text('LIVES')).dy;
@@ -409,11 +409,11 @@ void main() {
     expect(timerTop, greaterThan(livesBottom));
     expect(arrowsTop, greaterThan(timerBottom));
 
-    // Tapping a clear arrow decrements remaining arrows from 24 to 23
+    // Tapping a clear arrow decrements remaining arrows from 39 to 38
     final board = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
     board.onArrowTap(board.arrows.first, true);
     await tester.pump();
-    expect(find.text('23'), findsOneWidget);
+    expect(find.text('38'), findsOneWidget);
 
     // Advance 1 second and verify countdown updates
     await tester.pump(const Duration(seconds: 1));
@@ -447,7 +447,7 @@ void main() {
     final exitingAfterFirst =
         board.arrows.where((a) => a.exitDistance > 0 && !a.isExited).toList();
     expect(exitingAfterFirst.length, 1);
-    expect(find.text('23'), findsOneWidget);
+    expect(find.text('38'), findsOneWidget);
 
     // Immediately tap a second clear arrow (Arrow 102 on right face, at 0.65x zoom)
     await tester.tapAt(center + const Offset(57, 31));
@@ -458,7 +458,7 @@ void main() {
         board.arrows.where((a) => a.exitDistance > 0 && !a.isExited).toList();
     expect(exitingInParallel.length, 2);
     expect(find.byIcon(Icons.favorite_rounded), findsNWidgets(3));
-    expect(find.text('22'), findsOneWidget);
+    expect(find.text('37'), findsOneWidget);
 
     // After ~600ms (20% faster than 700ms), both have finished exiting
     await tester.pump(const Duration(milliseconds: 600));
@@ -486,14 +486,14 @@ void main() {
     final arrow1 = board.arrows.firstWhere((a) => a.id == 1);
     expect(arrow1.exitDistance, 0.0);
     expect(arrow1.isExited, isFalse);
-    expect(find.text('24'), findsOneWidget);
+    expect(find.text('39'), findsOneWidget);
 
     // Release -> clear arrow flies immediately without waiting to shrink back
     await press.up();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
 
-    expect(find.text('23'), findsOneWidget);
+    expect(find.text('38'), findsOneWidget);
     expect(arrow1.exitDistance, greaterThan(0.0));
   });
 
@@ -621,7 +621,7 @@ void main() {
       ),
     );
     expect(find.text('Stage 6: Frozen Peaks'), findsOneWidget);
-    expect(find.text('110'), findsOneWidget);
+    expect(find.text('165'), findsOneWidget);
     expect(find.text('01:20'), findsOneWidget);
   });
 

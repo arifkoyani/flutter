@@ -63,6 +63,7 @@ class _JsonLevelConfig {
 
 class LevelsData {
   static Map<int, _JsonLevelConfig> _jsonConfigs = {};
+  static final Map<String, PuzzleLevel> _levelCache = {};
   static bool _isLoaded = false;
 
   static bool get isLoaded => _isLoaded;
@@ -92,12 +93,89 @@ class LevelsData {
             id: lvl.id,
             levelName: lvl.name,
             subtitle: lvl.subtitle,
-            totalArrows: getLevel(lvl.id).arrows.length,
+            totalArrows: _defaultCountsFor(lvl.id)
+                .values
+                .fold<int>(0, (sum, count) => sum + count),
             durationSeconds: lvl.durationSeconds,
           ),
         )
         .toList();
   }
+
+  static Map<CubeFace, int> _defaultCountsFor(int id) => <CubeFace, int>{
+        CubeFace.front: switch (id) {
+          1 => 7,
+          2 => 11,
+          3 => 15,
+          4 => 20,
+          5 => 25,
+          6 => 30,
+          7 => 35,
+          8 => 44,
+          9 => 50,
+          _ => 62,
+        },
+        CubeFace.back: switch (id) {
+          1 => 6,
+          2 => 9,
+          3 => 13,
+          4 => 17,
+          5 => 22,
+          6 => 27,
+          7 => 32,
+          8 => 40,
+          9 => 46,
+          _ => 58,
+        },
+        CubeFace.left: switch (id) {
+          1 => 7,
+          2 => 10,
+          3 => 14,
+          4 => 18,
+          5 => 24,
+          6 => 28,
+          7 => 34,
+          8 => 42,
+          9 => 48,
+          _ => 60,
+        },
+        CubeFace.right: switch (id) {
+          1 => 7,
+          2 => 10,
+          3 => 14,
+          4 => 18,
+          5 => 24,
+          6 => 28,
+          7 => 34,
+          8 => 42,
+          9 => 48,
+          _ => 60,
+        },
+        CubeFace.top: switch (id) {
+          1 => 6,
+          2 => 9,
+          3 => 12,
+          4 => 16,
+          5 => 21,
+          6 => 26,
+          7 => 31,
+          8 => 39,
+          9 => 45,
+          _ => 56,
+        },
+        CubeFace.bottom: switch (id) {
+          1 => 6,
+          2 => 9,
+          3 => 12,
+          4 => 16,
+          5 => 21,
+          6 => 26,
+          7 => 31,
+          8 => 39,
+          9 => 45,
+          _ => 56,
+        },
+      };
 
   /// Loads level definitions from `assets/data/levels.json`.
   static Future<void> load() async {
@@ -395,6 +473,23 @@ class LevelsData {
   ];
 
   static PuzzleLevel getLevel(int id) {
+    final cacheKey = '${id}_$_isLoaded';
+    final cached = _levelCache[cacheKey];
+    if (cached != null) {
+      return PuzzleLevel(
+        id: cached.id,
+        name: cached.name,
+        subtitle: cached.subtitle,
+        gridCols: cached.gridCols,
+        gridRows: cached.gridRows,
+        maxMistakes: cached.maxMistakes,
+        durationSeconds: cached.durationSeconds,
+        walls: cached.walls,
+        exits: cached.exits,
+        arrows: cached.arrows.map((a) => a.clone()).toList(),
+      );
+    }
+
     final base = levels.firstWhere(
       (lvl) => lvl.id == id,
       orElse: () => levels.first,
@@ -403,70 +498,75 @@ class LevelsData {
     final gridSize = config?.gridSize ?? base.gridCols;
     final arrows = <CanvasArrow>[];
 
-    if (gridSize > 6) {
-      final defaultCounts = <CubeFace, int>{
-        CubeFace.front: 20 + (id - 6) * 4,
-        CubeFace.back: 18 + (id - 6) * 4,
-        CubeFace.left: 19 + (id - 6) * 4,
-        CubeFace.right: 19 + (id - 6) * 4,
-        CubeFace.top: 17 + (id - 6) * 4,
-        CubeFace.bottom: 17 + (id - 6) * 4,
-      };
-      final facesOrder = [
-        CubeFace.front,
-        CubeFace.right,
-        CubeFace.left,
-        CubeFace.back,
-        CubeFace.top,
-        CubeFace.bottom,
-      ];
-      for (int fIdx = 0; fIdx < facesOrder.length; fIdx++) {
-        final face = facesOrder[fIdx];
-        final targetCount =
-            config?.arrowsPerSide[face] ?? defaultCounts[face]!;
+    final defaultCounts = _defaultCountsFor(id);
+    const facesOrder = [
+      CubeFace.front,
+      CubeFace.right,
+      CubeFace.left,
+      CubeFace.back,
+      CubeFace.top,
+      CubeFace.bottom,
+    ];
+    for (int fIdx = 0; fIdx < facesOrder.length; fIdx++) {
+      final face = facesOrder[fIdx];
+      final targetCount =
+          config?.arrowsPerSide[face] ?? defaultCounts[face]!;
+
+      final seeded = <CanvasArrow>[];
+      final reserved = <(int, int)>[];
+      if (id == 1 && face == CubeFace.front && targetCount >= 1) {
+        seeded.add(
+          CanvasArrow(
+            id: 1,
+            face: CubeFace.front,
+            points: const [Offset(2.65, 3.55), Offset(2.65, 0.35)],
+            exitDirection: ArrowDirection.up,
+          ),
+        );
+        for (int r = 0; r <= 7; r++) {
+          reserved.add((4, r));
+          reserved.add((5, r));
+        }
+        reserved.add((9, 1));
+      } else if (id == 1 && face == CubeFace.right && targetCount >= 1) {
+        seeded.add(
+          CanvasArrow(
+            id: 102,
+            face: CubeFace.right,
+            points: const [Offset(2.60, 0.40), Offset(2.60, 5.60)],
+            exitDirection: ArrowDirection.down,
+          ),
+        );
+        for (int r = 0; r <= 10; r++) {
+          reserved.add((4, r));
+          reserved.add((5, r));
+        }
+        reserved.add((1, 1));
+      } else if (id == 1 && face == CubeFace.top) {
+        reserved.add((9, 9));
+      }
+
+      arrows.addAll(seeded);
+      final remaining = math.max(0, targetCount - seeded.length);
+      if (remaining > 0) {
+        final idBase = id == 1
+            ? (fIdx == 0 ? 2 : fIdx * 100 + 3)
+            : (id * 1000) + (fIdx * 100) + 1;
         arrows.addAll(
           _generateDenseFaceArrows(
             face: face,
             gridSize: gridSize,
-            targetCount: targetCount,
-            idOffset: (id * 1000) + (fIdx * 100) + 1,
+            targetCount: remaining,
+            idOffset: idBase,
             seed: id * 131 + fIdx * 37,
-          ),
-        );
-      }
-    } else {
-      final frontPool = config != null ? levels.first.arrows : base.arrows;
-      final sidePool = _sideFaceArrows();
-
-      List<CanvasArrow> buildFaceArrows(CubeFace face, List<CanvasArrow> pool) {
-        final targetCount = config?.arrowsPerSide[face];
-        if (targetCount == null) {
-          return pool.map((a) => a.clone()).toList();
-        }
-        return pool
-            .take(targetCount.clamp(0, pool.length))
-            .map((a) => a.clone())
-            .toList();
-      }
-
-      arrows.addAll(buildFaceArrows(CubeFace.front, frontPool));
-      for (final face in [
-        CubeFace.right,
-        CubeFace.left,
-        CubeFace.back,
-        CubeFace.top,
-        CubeFace.bottom,
-      ]) {
-        arrows.addAll(
-          buildFaceArrows(
-            face,
-            sidePool.where((a) => a.placedOn == face).toList(),
+            reservedCells: reserved,
+            borderMargin: id == 1 ? 1 : 0,
           ),
         );
       }
     }
 
-    return PuzzleLevel(
+    final built = PuzzleLevel(
       id: config?.id ?? base.id,
       name: config?.levelName ?? base.name,
       subtitle: (config != null && config.subtitle.isNotEmpty)
@@ -480,19 +580,34 @@ class LevelsData {
       exits: base.exits,
       arrows: _weaveAcrossEdges(arrows, gridSize.toDouble()),
     );
+    _levelCache[cacheKey] = built;
+    return PuzzleLevel(
+      id: built.id,
+      name: built.name,
+      subtitle: built.subtitle,
+      gridCols: built.gridCols,
+      gridRows: built.gridRows,
+      maxMistakes: built.maxMistakes,
+      durationSeconds: built.durationSeconds,
+      walls: built.walls,
+      exits: built.exits,
+      arrows: built.arrows.map((a) => a.clone()).toList(),
+    );
   }
 
   /// Generates a dense, non-overlapping, provably solvable set of arrows
-  /// on an expanded grid (Stages 6–10) by placing arrows in reverse clearing
-  /// order onto discrete well-spaced lanes.
+  /// on an expanded lane grid (Stages 2–10) by placing arrows in reverse
+  /// clearing order onto discrete well-spaced lanes (`>= 0.51` spacing).
   static List<CanvasArrow> _generateDenseFaceArrows({
     required CubeFace face,
     required int gridSize,
     required int targetCount,
     required int idOffset,
     required int seed,
+    List<(int, int)> reservedCells = const [],
+    int borderMargin = 0,
   }) {
-    final laneCount = gridSize + 3;
+    final laneCount = 1 + ((gridSize - 0.90) / 0.51).floor();
     final span = gridSize - 0.90;
     final coords = List<double>.generate(
       laneCount,
@@ -504,15 +619,41 @@ class LevelsData {
         laneCount,
         (_) => List<bool>.filled(laneCount, false),
       );
+      for (final cell in reservedCells) {
+        if (cell.$1 >= 0 &&
+            cell.$1 < laneCount &&
+            cell.$2 >= 0 &&
+            cell.$2 < laneCount) {
+          occupied[cell.$1][cell.$2] = true;
+        }
+      }
       final rayHits = List.generate(
         laneCount,
         (_) => List<int>.filled(laneCount, 0),
       );
       final rng = math.Random(runSeed);
       final placed = <CanvasArrow>[];
+      final dirCounts = <ArrowDirection, int>{
+        ArrowDirection.up: 0,
+        ArrowDirection.down: 0,
+        ArrowDirection.left: 0,
+        ArrowDirection.right: 0,
+      };
+      final quadCounts = List<int>.filled(4, 0);
 
       bool inBounds(int c, int r) =>
           c >= 0 && c < laneCount && r >= 0 && r < laneCount;
+
+      bool inPlaceableBounds(int c, int r) =>
+          c >= borderMargin &&
+          c < laneCount - borderMargin &&
+          r >= borderMargin &&
+          r < laneCount - borderMargin;
+
+      int quadrantOf(int c, int r) {
+        final mid = laneCount ~/ 2;
+        return (r >= mid ? 2 : 0) + (c >= mid ? 1 : 0);
+      }
 
       int clearRaySteps(int tipC, int tipR, ArrowDirection dir) {
         final dc = dir.unitVector.dx.round();
@@ -549,8 +690,18 @@ class LevelsData {
       ];
 
       for (int step = 0; step < targetCount; step++) {
+        var freeCells = 0;
+        for (int c = 0; c < laneCount; c++) {
+          for (int r = 0; r < laneCount; r++) {
+            if (!occupied[c][r]) freeCells++;
+          }
+        }
         final remainingNeeded = targetCount - placed.length;
-        final preferCompact = compactOnly || remainingNeeded >= 14;
+        final avgCellsLeft = freeCells / math.max(1, remainingNeeded);
+        final preferCompact = compactOnly || avgCellsLeft < 3.4;
+        final maxDirCount = dirCounts.values.fold<int>(0, math.max);
+        final maxQuadCount = quadCounts.fold<int>(0, math.max);
+
         final candidates = <({
           List<(int, int)> cells,
           List<Offset> points,
@@ -560,27 +711,54 @@ class LevelsData {
 
         for (int c0 = 0; c0 < laneCount; c0++) {
           for (int r0 = 0; r0 < laneCount; r0++) {
-            if (occupied[c0][r0]) continue;
+            if (!inPlaceableBounds(c0, r0) || occupied[c0][r0]) continue;
             for (final dir in dirs) {
               final dc = dir.unitVector.dx.round();
               final dr = dir.unitVector.dy.round();
+              final dirBalance = (maxDirCount - dirCounts[dir]!) * 5;
+              final onOuterRing = c0 == borderMargin ||
+                  c0 == laneCount - 1 - borderMargin ||
+                  r0 == borderMargin ||
+                  r0 == laneCount - 1 - borderMargin;
+              final adjacentTaken = borderMargin > 0 &&
+                  ((inPlaceableBounds(c0 - 1, r0) && occupied[c0 - 1][r0]) ||
+                      (inPlaceableBounds(c0 + 1, r0) && occupied[c0 + 1][r0]) ||
+                      (inPlaceableBounds(c0, r0 - 1) && occupied[c0][r0 - 1]) ||
+                      (inPlaceableBounds(c0, r0 + 1) && occupied[c0][r0 + 1]));
+              final borderTailBonus = borderMargin > 0
+                  ? ((onOuterRing ? 80 : -80) - (adjacentTaken ? 35 : 0))
+                  : 0;
+              final blockWeight = borderMargin > 0 ? 0 : 5;
 
-              // Straight segments of length 2..3 (or up to 4 when compactOnly is false)
+              // Straight segments of length 2..3 (or up to 4 when space allows)
               final maxStraight = compactOnly ? 2 : (preferCompact ? 3 : 4);
               final cells = <(int, int)>[(c0, r0)];
               for (int len = 2; len <= maxStraight; len++) {
                 final nc = c0 + dc * (len - 1);
                 final nr = r0 + dr * (len - 1);
-                if (!inBounds(nc, nr) || occupied[nc][nr]) break;
+                if (!inPlaceableBounds(nc, nr) || occupied[nc][nr]) break;
                 cells.add((nc, nr));
                 final raySteps = clearRaySteps(nc, nr, dir);
                 if (raySteps >= 0) {
                   var blockingScore = 0;
+                  var quadScore = 0;
                   for (final cell in cells) {
-                    blockingScore += rayHits[cell.$1][cell.$2] * 5;
+                    blockingScore += rayHits[cell.$1][cell.$2] * blockWeight;
+                    quadScore += maxQuadCount - quadCounts[quadrantOf(cell.$1, cell.$2)];
                   }
+                  final tipOnOuterRing = nc == borderMargin ||
+                      nc == laneCount - 1 - borderMargin ||
+                      nr == borderMargin ||
+                      nr == laneCount - 1 - borderMargin;
+                  final inwardBonus = (borderMargin > 0 && onOuterRing)
+                      ? (!tipOnOuterRing ? 60 : -30)
+                      : 0;
                   final score = blockingScore +
                       raySteps * 3 +
+                      dirBalance +
+                      borderTailBonus +
+                      inwardBonus +
+                      quadScore * 2 +
                       (compactOnly ? -len * 2 : len * 2) +
                       rng.nextInt(4);
                   candidates.add((
@@ -605,12 +783,12 @@ class LevelsData {
                 for (int leg1 = 1; leg1 <= maxLeg1; leg1++) {
                   final bendC = c0 + pdc * leg1;
                   final bendR = r0 + pdr * leg1;
-                  if (!inBounds(bendC, bendR) || occupied[bendC][bendR]) break;
+                  if (!inPlaceableBounds(bendC, bendR) || occupied[bendC][bendR]) break;
                   final maxLeg2 = preferCompact ? 1 : 2;
                   for (int leg2 = 1; leg2 <= maxLeg2; leg2++) {
                     final tipC = bendC + dc * leg2;
                     final tipR = bendR + dr * leg2;
-                    if (!inBounds(tipC, tipR) || occupied[tipC][tipR]) break;
+                    if (!inPlaceableBounds(tipC, tipR) || occupied[tipC][tipR]) break;
 
                     final raySteps = clearRaySteps(tipC, tipR, dir);
                     if (raySteps >= 0) {
@@ -622,12 +800,25 @@ class LevelsData {
                         lCells.add((bendC + dc * k, bendR + dr * k));
                       }
                       var blockingScore = 0;
+                      var quadScore = 0;
                       for (final cell in lCells) {
-                        blockingScore += rayHits[cell.$1][cell.$2] * 6;
+                        blockingScore += rayHits[cell.$1][cell.$2] * (blockWeight + 1);
+                        quadScore += maxQuadCount - quadCounts[quadrantOf(cell.$1, cell.$2)];
                       }
+                      final tipOnOuterRing = tipC == borderMargin ||
+                          tipC == laneCount - 1 - borderMargin ||
+                          tipR == borderMargin ||
+                          tipR == laneCount - 1 - borderMargin;
+                      final inwardBonus = (borderMargin > 0 && onOuterRing)
+                          ? (!tipOnOuterRing ? 60 : -30)
+                          : 0;
                       final score = blockingScore +
                           raySteps * 3 +
-                          (preferCompact ? 3 : 7) +
+                          dirBalance +
+                          borderTailBonus +
+                          inwardBonus +
+                          quadScore * 2 +
+                          (preferCompact ? 3 : 8) +
                           rng.nextInt(4);
                       candidates.add((
                         cells: lCells,
@@ -643,6 +834,52 @@ class LevelsData {
                   }
                 }
               }
+
+              // Multi-turn U/Z segments when ample room remains
+              if (!preferCompact && avgCellsLeft >= 3.8) {
+                for (final perpSign in const [-1, 1]) {
+                  final pdc = -dr * perpSign;
+                  final pdr = dc * perpSign;
+                  for (final startSign in const [-1, 1]) {
+                    final sdc = dc * startSign;
+                    final sdr = dr * startSign;
+                    final b1C = c0 + sdc;
+                    final b1R = r0 + sdr;
+                    if (!inPlaceableBounds(b1C, b1R) || occupied[b1C][b1R]) continue;
+                    final b2C = b1C + pdc;
+                    final b2R = b1R + pdr;
+                    if (!inPlaceableBounds(b2C, b2R) || occupied[b2C][b2R]) continue;
+                    final tipC = b2C + dc;
+                    final tipR = b2R + dr;
+                    if (!inPlaceableBounds(tipC, tipR) || occupied[tipC][tipR]) continue;
+                    final self = {(c0, r0), (b1C, b1R), (b2C, b2R), (tipC, tipR)};
+                    if (self.length < 4) continue;
+                    final raySteps = clearRaySteps(tipC, tipR, dir);
+                    if (raySteps < 0) continue;
+                    final uCells = [(c0, r0), (b1C, b1R), (b2C, b2R), (tipC, tipR)];
+                    var blockingScore = 0;
+                    for (final cell in uCells) {
+                      blockingScore += rayHits[cell.$1][cell.$2] * 6;
+                    }
+                    final score = blockingScore +
+                        raySteps * 3 +
+                        dirBalance +
+                        11 +
+                        rng.nextInt(4);
+                    candidates.add((
+                      cells: uCells,
+                      points: [
+                        Offset(coords[c0], coords[r0]),
+                        Offset(coords[b1C], coords[b1R]),
+                        Offset(coords[b2C], coords[b2R]),
+                        Offset(coords[tipC], coords[tipR]),
+                      ],
+                      dir: dir,
+                      score: score,
+                    ));
+                  }
+                }
+              }
             }
           }
         }
@@ -652,7 +889,9 @@ class LevelsData {
         final chosen = candidates.first;
         for (final cell in chosen.cells) {
           occupied[cell.$1][cell.$2] = true;
+          quadCounts[quadrantOf(cell.$1, cell.$2)]++;
         }
+        dirCounts[chosen.dir] = dirCounts[chosen.dir]! + 1;
         final tipCell = chosen.cells.last;
         markExitRay(tipCell.$1, tipCell.$2, chosen.dir);
 
@@ -680,461 +919,6 @@ class LevelsData {
     return best;
   }
 
-  /// Denser solvable sets for the five faces around the front puzzle.
-  static List<CanvasArrow> _sideFaceArrows() {
-    return [
-      // Right: densely packed solvable set with varied lengths and bends.
-      CanvasArrow(
-        id: 101,
-        face: CubeFace.right,
-        points: const [Offset(0.50, 0.90), Offset(0.50, 5.60)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 102,
-        face: CubeFace.right,
-        points: const [Offset(2.60, 0.40), Offset(2.60, 5.60)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 103,
-        face: CubeFace.right,
-        points: const [Offset(5.45, 1.20), Offset(5.45, 5.60)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 104,
-        face: CubeFace.right,
-        points: const [Offset(1.15, 0.55), Offset(2.00, 0.55)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 105,
-        face: CubeFace.right,
-        points: const [Offset(2.00, 1.25), Offset(1.10, 1.25)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 106,
-        face: CubeFace.right,
-        points: const [Offset(1.20, 1.95), Offset(1.20, 3.35), Offset(1.95, 3.35)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 107,
-        face: CubeFace.right,
-        points: const [Offset(1.95, 2.65), Offset(1.95, 1.90)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 108,
-        face: CubeFace.right,
-        points: const [Offset(2.05, 4.05), Offset(1.10, 4.05)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 109,
-        face: CubeFace.right,
-        points: const [Offset(1.15, 4.80), Offset(2.00, 4.80), Offset(2.00, 5.55)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 110,
-        face: CubeFace.right,
-        points: const [Offset(3.25, 0.55), Offset(4.85, 0.55)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 111,
-        face: CubeFace.right,
-        points: const [Offset(3.30, 1.25), Offset(4.75, 1.25)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 112,
-        face: CubeFace.right,
-        points: const [Offset(3.30, 1.95), Offset(3.30, 3.35)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 113,
-        face: CubeFace.right,
-        points: const [Offset(4.05, 1.95), Offset(4.05, 3.15)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 114,
-        face: CubeFace.right,
-        points: const [Offset(4.75, 2.00), Offset(4.75, 4.00), Offset(3.25, 4.00)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 115,
-        face: CubeFace.right,
-        points: const [Offset(3.25, 4.70), Offset(4.75, 4.70)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 116,
-        face: CubeFace.right,
-        points: const [Offset(4.85, 5.45), Offset(3.25, 5.45)],
-        exitDirection: ArrowDirection.left,
-      ),
-
-      // Left: densely packed solvable set with varied lengths and bends.
-      CanvasArrow(
-        id: 201,
-        face: CubeFace.left,
-        points: const [Offset(0.90, 0.50), Offset(5.60, 0.50)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 202,
-        face: CubeFace.left,
-        points: const [Offset(0.40, 2.65), Offset(5.60, 2.65)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 203,
-        face: CubeFace.left,
-        points: const [Offset(1.30, 5.45), Offset(5.60, 5.45)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 204,
-        face: CubeFace.left,
-        points: const [Offset(0.55, 1.15), Offset(0.55, 2.00)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 205,
-        face: CubeFace.left,
-        points: const [Offset(1.25, 2.05), Offset(1.25, 1.10)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 206,
-        face: CubeFace.left,
-        points: const [Offset(1.95, 1.20), Offset(3.35, 1.20), Offset(3.35, 1.95)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 207,
-        face: CubeFace.left,
-        points: const [Offset(2.65, 1.95), Offset(1.90, 1.95)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 208,
-        face: CubeFace.left,
-        points: const [Offset(4.05, 2.00), Offset(4.05, 1.05)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 209,
-        face: CubeFace.left,
-        points: const [Offset(4.80, 1.15), Offset(4.80, 2.00), Offset(5.55, 2.00)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 210,
-        face: CubeFace.left,
-        points: const [Offset(0.55, 3.25), Offset(0.55, 4.85)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 211,
-        face: CubeFace.left,
-        points: const [Offset(1.25, 3.30), Offset(1.25, 4.75)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 212,
-        face: CubeFace.left,
-        points: const [Offset(1.95, 3.30), Offset(3.35, 3.30)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 213,
-        face: CubeFace.left,
-        points: const [Offset(1.95, 4.05), Offset(3.15, 4.05)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 214,
-        face: CubeFace.left,
-        points: const [Offset(2.00, 4.75), Offset(4.00, 4.75), Offset(4.00, 3.25)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 215,
-        face: CubeFace.left,
-        points: const [Offset(4.70, 3.25), Offset(4.70, 4.75)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 216,
-        face: CubeFace.left,
-        points: const [Offset(5.45, 4.85), Offset(5.45, 3.25)],
-        exitDirection: ArrowDirection.up,
-      ),
-
-      // Back: dense concentric spiral
-      CanvasArrow(
-        id: 301,
-        face: CubeFace.back,
-        points: const [Offset(0.45, 0.45), Offset(0.45, 5.55)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 302,
-        face: CubeFace.back,
-        points: const [Offset(5.55, 5.20), Offset(5.55, 0.45)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 303,
-        face: CubeFace.back,
-        points: const [Offset(1.15, 0.45), Offset(4.85, 0.45)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 304,
-        face: CubeFace.back,
-        points: const [Offset(4.85, 5.55), Offset(1.10, 5.55)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 305,
-        face: CubeFace.back,
-        points: const [Offset(1.15, 1.15), Offset(1.15, 4.70)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 306,
-        face: CubeFace.back,
-        points: const [Offset(4.85, 4.75), Offset(4.85, 1.10)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 307,
-        face: CubeFace.back,
-        points: const [Offset(1.85, 1.20), Offset(4.15, 1.20)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 308,
-        face: CubeFace.back,
-        points: const [Offset(4.20, 4.85), Offset(1.80, 4.85)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 309,
-        face: CubeFace.back,
-        points: const [Offset(1.85, 1.90), Offset(1.85, 4.15)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 310,
-        face: CubeFace.back,
-        points: const [Offset(4.15, 4.10), Offset(4.15, 1.95)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 311,
-        face: CubeFace.back,
-        points: const [Offset(2.55, 1.90), Offset(3.45, 1.90)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 312,
-        face: CubeFace.back,
-        points: const [Offset(3.50, 4.15), Offset(2.50, 4.15)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 313,
-        face: CubeFace.back,
-        points: const [Offset(2.55, 2.60), Offset(2.55, 3.45)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 314,
-        face: CubeFace.back,
-        points: const [Offset(3.45, 3.45), Offset(3.45, 2.65)],
-        exitDirection: ArrowDirection.up,
-      ),
-
-      // Top: dense mixed straight & L-bend arrows
-      CanvasArrow(
-        id: 401,
-        face: CubeFace.top,
-        points: const [Offset(0.45, 0.45), Offset(5.55, 0.45)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 402,
-        face: CubeFace.top,
-        points: const [Offset(5.25, 1.15), Offset(0.45, 1.15)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 403,
-        face: CubeFace.top,
-        points: const [Offset(1.10, 5.55), Offset(5.55, 5.55)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 404,
-        face: CubeFace.top,
-        points: const [Offset(0.45, 1.85), Offset(0.45, 4.85)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 405,
-        face: CubeFace.top,
-        points: const [Offset(5.55, 4.85), Offset(5.55, 1.95)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 406,
-        face: CubeFace.top,
-        points: const [Offset(1.15, 1.85), Offset(2.55, 1.85), Offset(2.55, 2.75)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 407,
-        face: CubeFace.top,
-        points: const [Offset(3.25, 1.85), Offset(4.85, 1.85)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 408,
-        face: CubeFace.top,
-        points: const [Offset(1.15, 2.60), Offset(1.85, 2.60), Offset(1.85, 4.15)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 409,
-        face: CubeFace.top,
-        points: const [Offset(2.55, 3.45), Offset(4.75, 3.45)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 410,
-        face: CubeFace.top,
-        points: const [Offset(3.30, 2.60), Offset(4.85, 2.60)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 411,
-        face: CubeFace.top,
-        points: const [Offset(1.15, 3.35), Offset(1.15, 4.85)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 412,
-        face: CubeFace.top,
-        points: const [Offset(1.90, 4.85), Offset(4.85, 4.85)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 413,
-        face: CubeFace.top,
-        points: const [Offset(2.55, 4.15), Offset(4.90, 4.15)],
-        exitDirection: ArrowDirection.right,
-      ),
-
-      // Bottom: dense mixed straight & L-bend arrows
-      CanvasArrow(
-        id: 501,
-        face: CubeFace.bottom,
-        points: const [Offset(0.45, 0.45), Offset(0.45, 5.55)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 502,
-        face: CubeFace.bottom,
-        points: const [Offset(1.15, 5.20), Offset(1.15, 0.45)],
-        exitDirection: ArrowDirection.up,
-      ),
-      CanvasArrow(
-        id: 503,
-        face: CubeFace.bottom,
-        points: const [Offset(5.55, 0.90), Offset(5.55, 5.55)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 504,
-        face: CubeFace.bottom,
-        points: const [Offset(4.85, 0.45), Offset(1.85, 0.45)],
-        exitDirection: ArrowDirection.left,
-      ),
-      CanvasArrow(
-        id: 505,
-        face: CubeFace.bottom,
-        points: const [Offset(1.95, 5.55), Offset(4.85, 5.55)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 506,
-        face: CubeFace.bottom,
-        points: const [Offset(1.95, 1.15), Offset(4.70, 1.15)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 507,
-        face: CubeFace.bottom,
-        points: const [Offset(1.85, 1.85), Offset(1.85, 3.45), Offset(2.75, 3.45)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 508,
-        face: CubeFace.bottom,
-        points: const [Offset(2.55, 1.85), Offset(2.55, 2.75)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 509,
-        face: CubeFace.bottom,
-        points: const [Offset(3.25, 1.85), Offset(4.85, 1.85)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 510,
-        face: CubeFace.bottom,
-        points: const [Offset(3.45, 2.55), Offset(3.45, 4.85)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 511,
-        face: CubeFace.bottom,
-        points: const [Offset(4.15, 2.55), Offset(4.85, 2.55), Offset(4.85, 4.70)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 512,
-        face: CubeFace.bottom,
-        points: const [Offset(4.15, 3.30), Offset(4.15, 4.85)],
-        exitDirection: ArrowDirection.down,
-      ),
-      CanvasArrow(
-        id: 513,
-        face: CubeFace.bottom,
-        points: const [Offset(1.85, 4.15), Offset(2.80, 4.15)],
-        exitDirection: ArrowDirection.right,
-      ),
-      CanvasArrow(
-        id: 514,
-        face: CubeFace.bottom,
-        points: const [Offset(2.80, 4.85), Offset(1.80, 4.85)],
-        exitDirection: ArrowDirection.left,
-      ),
-    ];
-  }
-
-  /// Extends tails that already sit near an edge so the shaft crosses onto
-  /// the neighboring face. Heads stay put, so each face's exit order is
   /// preserved unless a new tail would deadlock the puzzle — those wraps
   /// are discarded.
   static List<CanvasArrow> _weaveAcrossEdges(List<CanvasArrow> source, double grid) {
@@ -1192,6 +976,7 @@ class LevelsData {
       }
       if (candidate == null) continue;
 
+      final previous = woven[index];
       woven[index] = CanvasArrow(
         id: arrow.id,
         points: List<Offset>.from(shaped.points),
@@ -1200,6 +985,10 @@ class LevelsData {
         surface: candidate.route,
         color: arrow.color,
       );
+      if (woven.length <= 90 && !_arrowsSolvable(woven, grid)) {
+        woven[index] = previous;
+        continue;
+      }
       edgeCounts[candidate.edgeKey] = (edgeCounts[candidate.edgeKey] ?? 0) + 1;
       edgeParams.putIfAbsent(candidate.edgeKey, () => []).add(candidate.edgeParam);
       destCounts[candidate.dest] = (destCounts[candidate.dest] ?? 0) + 1;
@@ -1503,19 +1292,6 @@ class LevelsData {
     return delta.dy >= 0 ? ArrowDirection.down : ArrowDirection.up;
   }
 
-  static Offset _boundaryPoint(Offset from, ArrowDirection dir, double grid) {
-    switch (dir) {
-      case ArrowDirection.right:
-        return Offset(grid, from.dy);
-      case ArrowDirection.left:
-        return Offset(0, from.dy);
-      case ArrowDirection.down:
-        return Offset(from.dx, grid);
-      case ArrowDirection.up:
-        return Offset(from.dx, 0);
-    }
-  }
-
   static bool _inset(Offset point, double grid, double margin) {
     return point.dx >= margin &&
         point.dy >= margin &&
@@ -1736,6 +1512,21 @@ class LevelsData {
               point.dy > grid + 0.001) {
             return;
           }
+          // On Stage 1, keep the default center-view corner (1,1,1) clear.
+          if (arrows.length <= 45) {
+            if (dest == CubeFace.front &&
+                (point - Offset(grid - 0.37, 0.82)).distance < 0.85) {
+              return;
+            }
+            if (dest == CubeFace.right &&
+                (point - const Offset(0.37, 0.82)).distance < 0.85) {
+              return;
+            }
+            if (dest == CubeFace.top &&
+                (point - Offset(grid - 0.37, grid - 0.82)).distance < 0.85) {
+              return;
+            }
+          }
         }
         if (!_inset(destPoints.last, grid, 0.14)) return;
 
@@ -1757,6 +1548,7 @@ class LevelsData {
             }
           }
           if (!hits) continue;
+          if (other.id == 1 || other.id == 102) return;
           if (_otherBlocks(other, arrow, grid)) return;
         }
 
@@ -1772,7 +1564,8 @@ class LevelsData {
         score += straight ? 4 : 36;
         score += (contLen * 4).round();
         score -= (leadLen * 4).round();
-        score -= ((contLen - 1.15).abs() * 8).round();
+        final idealCont = arrows.length <= 45 ? 0.40 : 1.15;
+        score -= ((contLen - idealCont).abs() * 8).round();
         score += (math.min(param, grid - param) * 2).round();
         score -= (edgeCounts[edgeKey] ?? 0) * 6;
         score -= (destCounts[dest] ?? 0) * 2;
@@ -1788,7 +1581,7 @@ class LevelsData {
 
       // Shallow runs stay in the border lane opened by _openEdgeGutters.
       // A deep continuation would run into the arrows that were slid inward.
-      for (final len in const [0.34, 0.55, 1.1, 1.7]) {
+      for (final len in const [0.24, 0.34, 0.55, 1.1, 1.7]) {
         final far = seamDest + inward * len;
         consider(destPoints: [seamDest, far], straight: true, contLen: len);
       }
@@ -1800,7 +1593,7 @@ class LevelsData {
         final left = Offset(-inward.dy, inward.dx);
         final right = Offset(inward.dy, -inward.dx);
         for (final turn in [left, right]) {
-          for (final arm in const [0.7, 1.15, 1.6]) {
+          for (final arm in const [0.32, 0.45, 0.7, 1.15, 1.6]) {
             final far = bend + turn * arm;
             consider(
               destPoints: [seamDest, bend, far],
@@ -1830,7 +1623,7 @@ class LevelsData {
       };
       final samples = <double>[
         if (natural >= 0.42 && natural <= grid - 0.42) natural,
-        for (var t = 0.7; t < grid - 0.35; t += 0.7) t,
+        for (var t = 0.55; t < grid - 0.35; t += 0.55) t,
       ];
       for (final t in samples) {
         final seam = switch (dir) {

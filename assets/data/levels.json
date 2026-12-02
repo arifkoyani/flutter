@@ -8,14 +8,14 @@
       "gridSize": 6,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 4,
-        "back": 4,
-        "left": 4,
-        "right": 4,
-        "top": 4,
-        "bottom": 4
+        "front": 7,
+        "back": 6,
+        "left": 7,
+        "right": 7,
+        "top": 6,
+        "bottom": 6
       },
-      "totalArrows": 24,
+      "totalArrows": 39,
       "durationSeconds": 30
     },
     {
@@ -25,14 +25,14 @@
       "gridSize": 6,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 6,
-        "back": 6,
-        "left": 6,
-        "right": 6,
-        "top": 5,
-        "bottom": 5
+        "front": 11,
+        "back": 9,
+        "left": 10,
+        "right": 10,
+        "top": 9,
+        "bottom": 9
       },
-      "totalArrows": 34,
+      "totalArrows": 58,
       "durationSeconds": 45
     },
     {
@@ -42,14 +42,14 @@
       "gridSize": 6,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 9,
-        "back": 8,
-        "left": 8,
-        "right": 8,
-        "top": 7,
-        "bottom": 7
+        "front": 15,
+        "back": 13,
+        "left": 14,
+        "right": 14,
+        "top": 12,
+        "bottom": 12
       },
-      "totalArrows": 47,
+      "totalArrows": 80,
       "durationSeconds": 60
     },
     {
@@ -59,14 +59,14 @@
       "gridSize": 6,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 13,
-        "back": 11,
-        "left": 12,
-        "right": 12,
-        "top": 10,
-        "bottom": 10
+        "front": 20,
+        "back": 17,
+        "left": 18,
+        "right": 18,
+        "top": 16,
+        "bottom": 16
       },
-      "totalArrows": 68,
+      "totalArrows": 105,
       "durationSeconds": 75
     },
     {
@@ -76,14 +76,14 @@
       "gridSize": 6,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 19,
-        "back": 14,
-        "left": 16,
-        "right": 16,
-        "top": 13,
-        "bottom": 14
+        "front": 25,
+        "back": 22,
+        "left": 24,
+        "right": 24,
+        "top": 21,
+        "bottom": 21
       },
-      "totalArrows": 92,
+      "totalArrows": 137,
       "durationSeconds": 90
     },
     {
@@ -93,14 +93,14 @@
       "gridSize": 7,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 20,
-        "back": 18,
-        "left": 19,
-        "right": 19,
-        "top": 17,
-        "bottom": 17
+        "front": 30,
+        "back": 27,
+        "left": 28,
+        "right": 28,
+        "top": 26,
+        "bottom": 26
       },
-      "totalArrows": 110,
+      "totalArrows": 165,
       "durationSeconds": 80
     },
     {
@@ -110,14 +110,14 @@
       "gridSize": 7,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 23,
-        "back": 21,
-        "left": 22,
-        "right": 22,
-        "top": 20,
-        "bottom": 20
+        "front": 35,
+        "back": 32,
+        "left": 34,
+        "right": 34,
+        "top": 31,
+        "bottom": 31
       },
-      "totalArrows": 128,
+      "totalArrows": 197,
       "durationSeconds": 95
     },
     {
@@ -127,14 +127,14 @@
       "gridSize": 8,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 27,
-        "back": 25,
-        "left": 26,
-        "right": 26,
-        "top": 24,
-        "bottom": 24
+        "front": 44,
+        "back": 40,
+        "left": 42,
+        "right": 42,
+        "top": 39,
+        "bottom": 39
       },
-      "totalArrows": 152,
+      "totalArrows": 246,
       "durationSeconds": 130
     },
     {
@@ -144,14 +144,14 @@
       "gridSize": 8,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 32,
-        "back": 29,
-        "left": 30,
-        "right": 30,
-        "top": 27,
-        "bottom": 28
+        "front": 50,
+        "back": 46,
+        "left": 48,
+        "right": 48,
+        "top": 45,
+        "bottom": 45
       },
-      "totalArrows": 176,
+      "totalArrows": 282,
       "durationSeconds": 160
     },
     {
@@ -161,14 +161,14 @@
       "gridSize": 9,
       "maxMistakes": 3,
       "arrowsPerSide": {
-        "front": 36,
-        "back": 34,
-        "left": 35,
-        "right": 35,
-        "top": 32,
-        "bottom": 32
+        "front": 62,
+        "back": 58,
+        "left": 60,
+        "right": 60,
+        "top": 56,
+        "bottom": 56
       },
-      "totalArrows": 204,
+      "totalArrows": 352,
       "durationSeconds": 190
     }
   ]
