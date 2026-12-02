@@ -31,6 +31,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   late PuzzleLevel _level;
   late List<CanvasArrow> _arrows;
   int _mistakes = 0;
+  final Set<int> _mistakenArrowIds = {};
   int _remainingArrows = 0;
   int _remainingSeconds = 60;
   int _levelRunCount = 0;
@@ -141,6 +142,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
     _level = LevelsData.getLevel(id);
     _arrows = _level.arrows.map((a) => a.clone()).toList();
     _mistakes = 0;
+    _mistakenArrowIds.clear();
     _remainingArrows = _arrows.length;
     _remainingSeconds = _level.durationSeconds;
     _isGameOver = false;
@@ -207,8 +209,17 @@ class _GamePlayScreenState extends State<GamePlayScreen>
         _handleVictory();
       }
     } else {
-      // Mistake made
+      // Each arrow can cost only one life, no matter how often it is tapped.
+      if (_mistakenArrowIds.contains(arrow.id)) {
+        AudioService.instance.playMistakeSound();
+        if (PreferencesService.instance.isVibrationOn) {
+          HapticFeedback.lightImpact();
+        }
+        return;
+      }
+
       setState(() {
+        _mistakenArrowIds.add(arrow.id);
         _mistakes++;
       });
       _mistakeFlashController.forward(from: 0.0);

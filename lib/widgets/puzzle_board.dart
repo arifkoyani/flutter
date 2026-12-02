@@ -5,8 +5,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/puzzle_level.dart';
 
-/// Six-faced arrow cube. Reuses the flat board's path test, shake, and
-/// snake-exit animation, and draws every face in perspective.
+/// Six-faced arrow cube. Reuses the flat board's path test, blocked-arrow
+/// approach, and snake-exit animation, and draws every face in perspective.
 class PuzzleBoard extends StatefulWidget {
   final int levelId;
   final int gridCols;
@@ -42,6 +42,20 @@ class _ExitingArrow {
   });
 }
 
+/// A blocked arrow sliding toward the shaft in its way, then back home.
+class _BumpingArrow {
+  final CanvasArrow arrow;
+  final double travel;
+  final double duration;
+  double progress = 0.0;
+
+  _BumpingArrow({
+    required this.arrow,
+    required this.travel,
+    required this.duration,
+  });
+}
+
 class _PuzzleBoardState extends State<PuzzleBoard>
     with TickerProviderStateMixin {
   static const double _restYaw = -0.72;
@@ -52,12 +66,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   // 20% faster than the original 700ms exit duration (700 / 1.2 ≈ 583ms).
   static const double _exitDurationSeconds = 0.700 / 1.20;
 
-  int? _shakingArrowId;
   int? _pressedArrowId;
+  int? _highlightedArrowId;
   CanvasArrow? _pendingOutcomeArrow;
-
-  late final AnimationController _shakeController;
-  late final Animation<double> _shakeAnimation;
 
   late final AnimationController _pressController;
   late final Animation<double> _pressAnimation;
@@ -66,12 +77,25 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   late final Ticker _exitTicker;
   Duration? _exitLast;
 
+  final Map<int, _BumpingArrow> _bumpingArrows = {};
+  late final Ticker _bumpTicker;
+  Duration? _bumpLast;
+
   late _Quat _orientation = _Quat.axisAngle(const _Vec3(1, 0, 0), _restPitch)
       .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), _restYaw));
   double _yawVelocity = 0;
   double _pitchVelocity = 0;
   double _zoomOffset = _defaultZoomOffset;
-  double get _zoom => 1.0 + _zoomOffset;
+  bool _introActive = false;
+  late _Quat _introFrom;
+  late final AnimationController _introController;
+  double get _zoom {
+    final base = 1.0 + _zoomOffset;
+    if (!_introActive) return base;
+    final t = Curves.easeInOut.transform(_introController.value);
+    return base * (0.88 + 0.12 * t);
+  }
+
   late final Ticker _spinTicker;
   Duration? _spinLast;
 
@@ -89,22 +113,6 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   @override
   void initState() {
     super.initState();
-
-    _shakeController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 360),
-    );
-
-    _shakeAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 0.0, end: -7.0), weight: 1),
-      TweenSequenceItem(tween: Tween(begin: -7.0, end: 7.0), weight: 2),
-      TweenSequenceItem(tween: Tween(begin: 7.0, end: -5.0), weight: 2),
-      TweenSequenceItem(tween: Tween(begin: -5.0, end: 5.0), weight: 2),
-      TweenSequenceItem(tween: Tween(begin: 5.0, end: 0.0), weight: 1),
-    ]).animate(CurvedAnimation(
-      parent: _shakeController,
-      curve: Curves.easeInOut,
-    ));
 
     _pressController = AnimationController(
       vsync: this,
@@ -138,7 +146,101 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     });
 
     _exitTicker = createTicker(_onExitTick);
+    _bumpTicker = createTicker(_onBumpTick);
     _spinTicker = createTicker(_onSpinTick);
+    _introController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+    _introController.addStatusListener((status) {
+      if (status == AnimationStatus.completed && _introActive && mounted) {
+        setState(() {
+          _introActive = false;
+        });
+      }
+    });
+    _playIntro();
+  }
+
+  _Quat get _restOrientation {
+    return _Quat.axisAngle(const _Vec3(1, 0, 0), _restPitch)
+        .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), _restYaw));
+  }
+
+  void _playIntro() {
+    _introFrom = _Quat.axisAngle(const _Vec3(0, 0, 1), 0.22)
+        .multiplied(_Quat.axisAngle(const _Vec3(1, 0, 0), 0.4))
+        .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), 1.7))
+        .multiplied(_restOrientation)
+        .normalized();
+    _orientation = _restOrientation;
+    _yawVelocity = 0;
+    _pitchVelocity = 0;
+    _zoomOffset = _defaultZoomOffset;
+    _spinTicker.stop();
+    _spinLast = null;
+    _introActive = true;
+    _introController.forward(from: 0);
+  }
+
+  _Quat get _displayOrientation {
+    if (!_introActive) return _orientation;
+    final t = Curves.easeInOut.transform(_introController.value);
+    return _introFrom.slerp(_orientation, t);
+  }
+
+  /// 0 hides the arrow. 1 means it has landed on its mark.
+  double _arrowArrival(int index, int count) {
+    if (!_introActive) return 1;
+    final phase = ((_introController.value - 0.04) / 0.72).clamp(0.0, 1.0);
+    if (phase <= 0) return 0;
+    final stagger = count <= 1 ? 0.0 : (index / (count - 1)) * 0.1;
+    final local = ((phase - stagger) / (1.0 - stagger)).clamp(0.0, 1.0);
+    return Curves.easeInOut.transform(local);
+  }
+
+  void _onBumpTick(Duration elapsed) {
+    final previous = _bumpLast;
+    _bumpLast = elapsed;
+    if (previous == null || _bumpingArrows.isEmpty) return;
+
+    final dt = (elapsed - previous).inMicroseconds / 1e6;
+    if (dt <= 0) return;
+
+    final finished = <int>[];
+    setState(() {
+      for (final entry in _bumpingArrows.entries) {
+        final item = entry.value;
+        item.progress = (item.progress + dt / item.duration).clamp(0.0, 1.0);
+        if (item.progress >= 1.0) {
+          item.arrow.exitDistance = 0.0;
+          finished.add(entry.key);
+        } else {
+          final distance = _bumpedDistance(item.progress, item.travel);
+          item.arrow.exitDistance = distance <= 0.0005 ? 0.0 : distance;
+        }
+      }
+      for (final id in finished) {
+        _bumpingArrows.remove(id);
+      }
+      if (_bumpingArrows.isEmpty) {
+        _bumpTicker.stop();
+        _bumpLast = null;
+      }
+    });
+  }
+
+  /// Move forward to the stop, then snap back and settle on the original pose.
+  /// The distance stays at or above zero, so the arrow never steps backward.
+  double _bumpedDistance(double t, double travel) {
+    const attack = 0.34;
+    final time = t.clamp(0.0, 1.0);
+    if (time <= attack) {
+      return travel * Curves.easeOutCubic.transform(time / attack);
+    }
+    final u = (time - attack) / (1.0 - attack);
+    final pull = math.exp(-2.4 * u) * math.cos(u * math.pi * 0.5);
+    return travel * pull.clamp(0.0, 1.0);
   }
 
   void _onExitTick(Duration elapsed) {
@@ -183,18 +285,15 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     _exitingArrows.clear();
     _exitTicker.stop();
     _exitLast = null;
+    _clearBumps();
+    _highlightedArrowId = null;
     _pendingOutcomeArrow = null;
     _pressedArrowId = null;
     _pressController.reset();
-    _shakingArrowId = null;
-    _shakeController.stop();
+
+    _playIntro();
 
     if (levelChanged) {
-      _orientation = _Quat.axisAngle(const _Vec3(1, 0, 0), _restPitch)
-          .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), _restYaw));
-      _yawVelocity = 0;
-      _pitchVelocity = 0;
-      _zoomOffset = _defaultZoomOffset;
       _pointers.clear();
       _lastPinchDistance = null;
       _lastPinchCenter = null;
@@ -208,10 +307,24 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   @override
   void dispose() {
     _spinTicker.dispose();
+    _bumpTicker.dispose();
     _exitTicker.dispose();
     _pressController.dispose();
-    _shakeController.dispose();
+    _introController.dispose();
     super.dispose();
+  }
+
+  void _clearBumps() {
+    for (final item in _bumpingArrows.values) {
+      if (!_exitingArrows.containsKey(item.arrow.id)) {
+        item.arrow.exitDistance = 0.0;
+      }
+    }
+    _bumpingArrows.clear();
+    if (_bumpTicker.isActive) {
+      _bumpTicker.stop();
+    }
+    _bumpLast = null;
   }
 
   void _onSpinTick(Duration elapsed) {
@@ -261,6 +374,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
+    if (_introActive) return;
     if (event is PointerScrollEvent) {
       GestureBinding.instance.pointerSignalResolver.register(event, (signal) {
         if (signal is PointerScrollEvent && mounted) {
@@ -296,6 +410,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   }
 
   void _onPointerDown(PointerDownEvent event, Size size) {
+    if (_introActive) return;
     _pointers[event.pointer] = event.localPosition;
     if (_pointers.length == 1) {
       if (_pendingOutcomeArrow != null) {
@@ -313,7 +428,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       _spinLast = null;
 
       final hit = _pickArrow(event.localPosition, size);
-      if (hit != null) {
+      // Scaling a blocked arrow around its center shifts the tail backward,
+      // then the release pulls the head backward before the bounce.
+      if (hit != null && _isPathClear(hit)) {
         setState(() {
           _pressedArrowId = hit.id;
         });
@@ -507,18 +624,95 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     return true;
   }
 
+  /// How far the tip can travel before it would touch the arrow in front.
+  ///
+  /// The stop leaves a gap wider than the drawn head, so the two arrows never
+  /// meet. The result is never negative.
+  double _distanceUntilBlocked(CanvasArrow arrow) {
+    final tip = arrow.tip;
+    final dir = arrow.exitDirection.unitVector;
+    final face = arrow.placedOn;
+    final maxDist = math.max(widget.gridCols, widget.gridRows) + 2.0;
+    const stopGap = 0.42;
+
+    double clearanceAt(double distance) {
+      final probe = Offset(tip.dx + dir.dx * distance, tip.dy + dir.dy * distance);
+      var best = double.infinity;
+      for (final other in widget.arrows) {
+        if (other.id == arrow.id ||
+            other.isExited ||
+            _exitingArrows.containsKey(other.id)) {
+          continue;
+        }
+        for (final segment in other.surfaceSegments) {
+          if (segment.face != face) continue;
+          final gap = _distanceToSegment(probe, segment.a, segment.b);
+          if (gap < best) best = gap;
+        }
+      }
+      return best;
+    }
+
+    if (clearanceAt(0.0) <= stopGap) return 0.0;
+
+    var closestTravel = 0.0;
+    var closestGap = clearanceAt(0.0);
+    var foundStop = false;
+    var hi = maxDist;
+    const steps = 48;
+    final stride = maxDist / steps;
+    for (var i = 1; i <= steps; i++) {
+      final travel = stride * i;
+      final gap = clearanceAt(travel);
+      if (gap < closestGap) {
+        closestGap = gap;
+        closestTravel = travel;
+      }
+      if (gap <= stopGap) {
+        foundStop = true;
+        hi = travel;
+        break;
+      }
+    }
+
+    if (!foundStop) return closestTravel.clamp(0.0, maxDist);
+
+    var lo = math.max(0.0, hi - stride);
+    for (var i = 0; i < 14; i++) {
+      final mid = (lo + hi) * 0.5;
+      if (clearanceAt(mid) <= stopGap) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return lo.clamp(0.0, maxDist);
+  }
+
+  void _startBump(CanvasArrow arrow) {
+    final existing = _bumpingArrows[arrow.id];
+    if (existing != null && existing.progress < 1.0) return;
+
+    arrow.exitDistance = 0.0;
+    final travel = _distanceUntilBlocked(arrow);
+    if (travel < 0.02) return;
+
+    final duration = (0.34 + travel * 0.05).clamp(0.34, 0.46);
+    _bumpingArrows[arrow.id] = _BumpingArrow(
+      arrow: arrow,
+      travel: travel,
+      duration: duration,
+    );
+    if (!_bumpTicker.isActive) {
+      _bumpLast = null;
+      _bumpTicker.start();
+    }
+  }
+
   void _handleTap(Offset local, Size size) {
     final tapped = _pickArrow(local, size);
     if (tapped == null) {
       _cancelPressVisual();
-      return;
-    }
-
-    final isClear = _isPathClear(tapped);
-    if (!isClear && _pressedArrowId == tapped.id && _pressController.value > 0.0) {
-      // Blocked arrow returns smoothly from 1.05x to 1.0x first, then triggers mistake feedback.
-      _pendingOutcomeArrow = tapped;
-      _pressController.reverse();
       return;
     }
 
@@ -532,6 +726,15 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     final isClear = _isPathClear(tapped);
 
     if (isClear) {
+      _highlightedArrowId = null;
+      final bump = _bumpingArrows.remove(tapped.id);
+      if (bump != null) {
+        bump.arrow.exitDistance = 0.0;
+      }
+      if (_bumpingArrows.isEmpty && _bumpTicker.isActive) {
+        _bumpTicker.stop();
+        _bumpLast = null;
+      }
       _exitingArrows[tapped.id] = _ExitingArrow(
         arrow: tapped,
         totalDistance: tapped.totalLength + 25.0,
@@ -543,26 +746,21 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       widget.onArrowTap(tapped, true);
     } else {
       setState(() {
-        _shakingArrowId = tapped.id;
-      });
-      _shakeController.forward(from: 0.0).then((_) {
-        if (mounted) {
-          setState(() {
-            _shakingArrowId = null;
-          });
-        }
+        _highlightedArrowId = tapped.id;
+        _startBump(tapped);
       });
       widget.onArrowTap(tapped, false);
     }
   }
 
   _Quat get _viewOrientation {
-    if (widget.parallax == Offset.zero) return _orientation;
+    final base = _displayOrientation;
+    if (_introActive || widget.parallax == Offset.zero) return base;
     final yaw = widget.parallax.dx * 0.11;
     final pitch = widget.parallax.dy * 0.11;
     final tiltQuat = _Quat.axisAngle(const _Vec3(1, 0, 0), pitch)
         .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), yaw));
-    return tiltQuat.multiplied(_orientation).normalized();
+    return tiltQuat.multiplied(base).normalized();
   }
 
   CanvasArrow? _pickArrow(Offset tap, Size size) {
@@ -657,8 +855,22 @@ class _PuzzleBoardState extends State<PuzzleBoard>
                 onPointerCancel: _onPointerCancel,
                 onPointerSignal: _onPointerSignal,
                 child: AnimatedBuilder(
-                  animation: Listenable.merge([_shakeAnimation, _pressAnimation]),
+                  animation: Listenable.merge([_pressAnimation, _introController]),
                   builder: (context, child) {
+                    final hiddenIds = <int>{};
+                    final arrivalProgress = <int, double>{};
+                    if (_introActive) {
+                      final count = widget.arrows.length;
+                      for (var i = 0; i < count; i++) {
+                        final place = _arrowArrival(i, count);
+                        final id = widget.arrows[i].id;
+                        if (place <= 0) {
+                          hiddenIds.add(id);
+                        } else if (place < 0.999) {
+                          arrivalProgress[id] = place;
+                        }
+                      }
+                    }
                     return CustomPaint(
                       size: canvas,
                       isComplex: true,
@@ -670,8 +882,10 @@ class _PuzzleBoardState extends State<PuzzleBoard>
                         walls: effectiveWalls,
                         orientation: _viewOrientation,
                         zoom: _zoom,
-                        shakingArrowId: _shakingArrowId,
-                        shakeOffset: _shakeAnimation.value,
+                        bumpingArrowIds: _bumpingArrows.keys.toSet(),
+                        hiddenArrowIds: hiddenIds,
+                        arrivalProgress: arrivalProgress,
+                        highlightedArrowId: _highlightedArrowId,
                         pressedArrowId: _pressedArrowId,
                         pressScale: _pressAnimation.value,
                         parallax: widget.parallax,
@@ -734,6 +948,39 @@ class _Quat {
     return _Quat(x / len, y / len, z / len, w / len);
   }
 
+  _Quat slerp(_Quat other, double t) {
+    var bx = other.x;
+    var by = other.y;
+    var bz = other.z;
+    var bw = other.w;
+    var dot = x * bx + y * by + z * bz + w * bw;
+    if (dot < 0) {
+      dot = -dot;
+      bx = -bx;
+      by = -by;
+      bz = -bz;
+      bw = -bw;
+    }
+    if (dot > 0.9995) {
+      return _Quat(
+        x + (bx - x) * t,
+        y + (by - y) * t,
+        z + (bz - z) * t,
+        w + (bw - w) * t,
+      ).normalized();
+    }
+    final theta = math.acos(dot.clamp(-1.0, 1.0));
+    final sinTheta = math.sin(theta);
+    final w1 = math.sin((1 - t) * theta) / sinTheta;
+    final w2 = math.sin(t * theta) / sinTheta;
+    return _Quat(
+      x * w1 + bx * w2,
+      y * w1 + by * w2,
+      z * w1 + bz * w2,
+      w * w1 + bw * w2,
+    );
+  }
+
   _Vec3 rotate(_Vec3 v) {
     final tx = 2 * (y * v.z - z * v.y);
     final ty = 2 * (z * v.x - x * v.z);
@@ -794,8 +1041,10 @@ class _ArrowCubePainter extends CustomPainter {
   final List<MazeWall> walls;
   final _Quat orientation;
   final double zoom;
-  final int? shakingArrowId;
-  final double shakeOffset;
+  final Set<int> bumpingArrowIds;
+  final Set<int> hiddenArrowIds;
+  final Map<int, double> arrivalProgress;
+  final int? highlightedArrowId;
   final int? pressedArrowId;
   final double pressScale;
   final Offset parallax;
@@ -810,8 +1059,10 @@ class _ArrowCubePainter extends CustomPainter {
     required this.walls,
     required this.orientation,
     required this.zoom,
-    required this.shakingArrowId,
-    required this.shakeOffset,
+    required this.bumpingArrowIds,
+    required this.hiddenArrowIds,
+    required this.arrivalProgress,
+    required this.highlightedArrowId,
     required this.pressedArrowId,
     required this.pressScale,
     this.parallax = Offset.zero,
@@ -1008,12 +1259,21 @@ class _ArrowCubePainter extends CustomPainter {
     }
 
     CanvasArrow? pressedOnFace;
+    final bumpingOnFace = <CanvasArrow>[];
     for (final arrow in arrows) {
-      if (arrow.isExited || !_arrowTouchesFace(arrow, face)) continue;
+      if (arrow.isExited || hiddenArrowIds.contains(arrow.id)) continue;
+      if (!_arrowTouchesFace(arrow, face)) continue;
       if (arrow.id == pressedArrowId) {
         pressedOnFace = arrow;
         continue;
       }
+      if (bumpingArrowIds.contains(arrow.id)) {
+        bumpingOnFace.add(arrow);
+        continue;
+      }
+      _paintArrow(canvas, size, face, screen, arrow);
+    }
+    for (final arrow in bumpingOnFace) {
       _paintArrow(canvas, size, face, screen, arrow);
     }
     if (pressedOnFace != null) {
@@ -1061,29 +1321,17 @@ class _ArrowCubePainter extends CustomPainter {
       return;
     }
 
-    final isShaking = arrow.id == shakingArrowId;
     final isPressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
     final scaleFactor = isPressed ? pressScale : 1.0;
-    final arrowColor = isShaking ? const Color(0xFFFF3B30) : primaryOrange;
+    final arrowColor =
+        arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
 
     final activeGrid = arrow.exitDistance > 0
         ? arrow.getSnakePathPoints(arrow.exitDistance)
-        : List<Offset>.from(arrow.points);
+        : _arrivingFlatPoints(arrow);
     if (activeGrid.length < 2) return;
 
-    final tip = activeGrid.last;
-    final prev = activeGrid[activeGrid.length - 2];
-    final delta = tip - prev;
-    final deltaLen = delta.distance;
-    if (deltaLen < 0.001) return;
-    final dir = delta / deltaLen;
-
     var points = activeGrid;
-    if (isShaking && screen.unit > 0.001) {
-      final perp = Offset(-dir.dy, dir.dx);
-      final gridShake = shakeOffset / screen.unit * 0.35;
-      points = activeGrid.map((point) => point + perp * gridShake).toList();
-    }
 
     if (scaleFactor != 1.0) {
       var minX = points.first.dx;
@@ -1103,36 +1351,89 @@ class _ArrowCubePainter extends CustomPainter {
     final shaftHalf = 0.08 * scaleFactor;
     final headLen = 0.34 * scaleFactor;
     final headHalf = 0.17 * scaleFactor;
-
-    final headBase =
-        points.last - dir * math.min(headLen, deltaLen * scaleFactor * 0.75);
-    final shaft = List<Offset>.from(points);
-    shaft[shaft.length - 1] = headBase;
+    final joined = _joinHead(points, headLen);
 
     final fill = Paint()..color = arrowColor;
     // Sharp flat-cut tail and crisp mitered corner joints keep every arrow a uniform width.
-    for (var i = 0; i < shaft.length - 1; i++) {
-      _fillGridQuad(canvas, screen, shaft[i], shaft[i + 1], shaftHalf, fill);
-      if (i < shaft.length - 2) {
+    for (var i = 0; i < joined.shaft.length - 1; i++) {
+      _fillGridQuad(canvas, screen, joined.shaft[i], joined.shaft[i + 1], shaftHalf, fill);
+      if (i < joined.shaft.length - 2) {
         _fillGridSharpCorner(
           canvas,
           screen,
-          shaft[i],
-          shaft[i + 1],
-          shaft[i + 2],
+          joined.shaft[i],
+          joined.shaft[i + 1],
+          joined.shaft[i + 2],
           shaftHalf,
           fill,
         );
       }
     }
 
-    final side = Offset(-dir.dy, dir.dx) * headHalf;
+    final side = Offset(-joined.dir.dy, joined.dir.dx) * headHalf;
     _fillGridPolygon(
       canvas,
       screen,
-      [points.last, headBase + side, headBase - side],
+      [joined.tip, joined.base + side, joined.base - side],
       fill,
     );
+  }
+
+  /// Shaft ends where the head begins, and the head tip is the moving end
+  /// of that same line. The two stay joined while the arrow crawls.
+  ({List<Offset> shaft, Offset tip, Offset base, Offset dir}) _joinHead(
+    List<Offset> points,
+    double headLen,
+  ) {
+    final pts = <Offset>[];
+    for (final point in points) {
+      if (pts.isEmpty || (point - pts.last).distance > 0.0008) {
+        pts.add(point);
+      }
+    }
+    if (pts.length < 2) {
+      final tip = pts.isEmpty ? Offset.zero : pts.last;
+      const dir = Offset(0, -1);
+      final base = tip - dir * headLen;
+      return (shaft: [base, tip], tip: tip, base: base, dir: dir);
+    }
+
+    final tip = pts.last;
+    var remain = headLen;
+    var segIndex = pts.length - 1;
+    var base = tip;
+    while (segIndex > 0 && remain > 0.0001) {
+      final start = pts[segIndex - 1];
+      final end = segIndex == pts.length - 1 ? tip : pts[segIndex];
+      final span = end - start;
+      final len = span.distance;
+      if (len < 0.0008) {
+        segIndex--;
+        continue;
+      }
+      if (remain <= len) {
+        base = end - (span / len) * remain;
+        remain = 0;
+        break;
+      }
+      remain -= len;
+      base = start;
+      segIndex--;
+    }
+
+    final aim = tip - base;
+    final dir = aim.distance > 0.001
+        ? aim / aim.distance
+        : (pts.last - pts[pts.length - 2]) / (pts.last - pts[pts.length - 2]).distance;
+
+    final shaft = pts.sublist(0, segIndex);
+    if (shaft.isEmpty || (base - shaft.last).distance > 0.0008) {
+      shaft.add(base);
+    }
+    if (shaft.length < 2) {
+      shaft.insert(0, base - dir * 0.02);
+    }
+    return (shaft: shaft, tip: tip, base: base, dir: dir);
   }
 
   void _fillGridSharpCorner(
@@ -1259,48 +1560,145 @@ class _ArrowCubePainter extends CustomPainter {
   }
 
   List<SurfacePoint> _posedSurfacePath(CanvasArrow arrow) {
-    final raw = arrow.exitDistance > 0
-        ? arrow.getSurfacePath(arrow.exitDistance)
-        : List<SurfacePoint>.from(arrow.route);
+    final List<SurfacePoint> raw;
+    if (arrow.exitDistance > 0) {
+      raw = arrow.getSurfacePath(arrow.exitDistance);
+    } else {
+      final place = arrivalProgress[arrow.id];
+      raw = place == null
+          ? List<SurfacePoint>.from(arrow.route)
+          : _crawledRoute(arrow, place);
+    }
     final pressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
     if (!pressed) return raw;
     return _scaleAroundSeams(raw, pressScale);
   }
 
-  Offset _shakePixels(List<SurfacePoint> path, Size size) {
-    if (path.length < 2 || shakeOffset == 0) return Offset.zero;
-    final tip = path.last;
-    SurfacePoint? prev;
-    for (var i = path.length - 2; i >= 0; i--) {
-      final point = path[i];
-      if (point.face == tip.face && (point.grid - tip.grid).distance > 0.04) {
-        prev = point;
-        break;
-      }
+  /// Full arrow, shifted back along its path, then crawled forward onto its mark.
+  /// The head leads and the shaft stays the same length the whole way.
+  List<Offset> _arrivingFlatPoints(CanvasArrow arrow) {
+    final place = arrivalProgress[arrow.id];
+    if (place == null) return List<Offset>.from(arrow.points);
+    return [for (final point in _crawledRoute(arrow, place)) point.grid];
+  }
+
+  List<SurfacePoint> _crawledRoute(CanvasArrow arrow, double place) {
+    final base = arrow.route;
+    final length = arrow.totalLength;
+    if (base.length < 2 || length < 0.2) return List<SurfacePoint>.from(base);
+
+    final behind = _behindTail(base);
+    final back = _roomOnFace(base.first.grid, behind, 2.8, gridCols.toDouble());
+    if (back < 0.12) return List<SurfacePoint>.from(base);
+
+    final travel = back * (1.0 - place.clamp(0.0, 1.0));
+    final origin = SurfacePoint(
+      base.first.face,
+      base.first.grid + behind * back,
+    );
+    return _sliceSpan(
+      [origin, ...base],
+      back - travel,
+      back - travel + length,
+    );
+  }
+
+  Offset _behindTail(List<SurfacePoint> base) {
+    for (var i = 0; i < base.length - 1; i++) {
+      final a = base[i];
+      final b = base[i + 1];
+      if (a.face != b.face) continue;
+      final delta = b.grid - a.grid;
+      final len = delta.distance;
+      if (len < 0.001) continue;
+      return Offset(-delta.dx / len, -delta.dy / len);
     }
-    prev ??= path[path.length - 2];
-    final delta = _projectSurface(tip, size) - _projectSurface(prev, size);
-    if (delta.distance < 0.001) return Offset.zero;
-    final dir = delta / delta.distance;
-    return Offset(-dir.dy, dir.dx) * shakeOffset * 0.35;
+    return const Offset(0, -1);
+  }
+
+  double _roomOnFace(Offset point, Offset direction, double wanted, double grid) {
+    const inset = 0.1;
+    var limit = wanted;
+    limit = math.min(limit, _axisRoom(point.dx, direction.dx, inset, grid));
+    limit = math.min(limit, _axisRoom(point.dy, direction.dy, inset, grid));
+    if (limit.isNaN) return 0;
+    return limit.clamp(0.0, wanted);
+  }
+
+  double _axisRoom(double coord, double component, double inset, double grid) {
+    if (component.abs() < 0.001) return double.infinity;
+    if (component > 0) return (grid - inset - coord) / component;
+    return (inset - coord) / component;
+  }
+
+  List<SurfacePoint> _sliceSpan(List<SurfacePoint> base, double sTail, double sHead) {
+    final cumulative = <double>[0.0];
+    for (var i = 0; i < base.length - 1; i++) {
+      final a = base[i];
+      final b = base[i + 1];
+      final seg = a.face == b.face ? (b.grid - a.grid).distance : 0.0;
+      cumulative.add(cumulative.last + seg);
+    }
+    final total = cumulative.last;
+    final tail = sTail.clamp(0.0, total);
+    final head = sHead.clamp(0.0, total);
+
+    SurfacePoint at(double dist) {
+      for (var i = 0; i < cumulative.length - 1; i++) {
+        final c0 = cumulative[i];
+        final c1 = cumulative[i + 1];
+        if (dist + 1e-9 < c0 || dist > c1 + 1e-9) continue;
+        final segLen = c1 - c0;
+        if (segLen < 1e-9) return base[i + 1];
+        final f = ((dist - c0) / segLen).clamp(0.0, 1.0);
+        final a = base[i];
+        final b = base[i + 1];
+        if (a.face != b.face) return f < 0.5 ? a : b;
+        return SurfacePoint(
+          a.face,
+          Offset(
+            a.grid.dx + (b.grid.dx - a.grid.dx) * f,
+            a.grid.dy + (b.grid.dy - a.grid.dy) * f,
+          ),
+        );
+      }
+      return base.last;
+    }
+
+    final result = <SurfacePoint>[at(tail)];
+    for (var i = 1; i < base.length - 1; i++) {
+      final c = cumulative[i];
+      if (c <= tail + 0.001 || c >= head - 0.001) continue;
+      final point = base[i];
+      final last = result.last;
+      if (last.face == point.face && (last.grid - point.grid).distance < 0.001) {
+        continue;
+      }
+      result.add(point);
+    }
+    final tip = at(head);
+    final last = result.last;
+    if (last.face != tip.face || (last.grid - tip.grid).distance > 0.001) {
+      result.add(tip);
+    }
+    return result;
   }
 
   void _paintWrappedArrow(Canvas canvas, Size size, CubeFace face, CanvasArrow arrow) {
     final path = _posedSurfacePath(arrow);
     if (path.length < 2) return;
 
-    final isShaking = arrow.id == shakingArrowId;
     final scaleFactor =
         arrow.id == pressedArrowId && arrow.exitDistance == 0.0 ? pressScale : 1.0;
-    final shake = isShaking ? _shakePixels(path, size) : Offset.zero;
-    final arrowColor = isShaking ? const Color(0xFFFF3B30) : primaryOrange;
+    final arrowColor =
+        arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
     final fill = Paint()..color = arrowColor;
     final half = 0.08 * scaleFactor;
     final headLen = 0.34 * scaleFactor;
     final headHalf = 0.17 * scaleFactor;
 
     Offset projectGrid(CubeFace owner, Offset grid) {
-      return _projectSurface(SurfacePoint(owner, grid), size) + shake;
+      return _projectSurface(SurfacePoint(owner, grid), size);
     }
 
     var index = 0;
@@ -1316,25 +1714,11 @@ class _ArrowCubePainter extends CustomPainter {
       final run = path.sublist(start, index);
       if (run.length < 2) continue;
 
-      var dir = const Offset(1, 0);
-      var dirLen = 0.0;
-      for (var s = run.length - 1; s > 0; s--) {
-        final delta = run[s].grid - run[s - 1].grid;
-        dirLen = delta.distance;
-        if (dirLen > 0.001) {
-          dir = delta / dirLen;
-          break;
-        }
-      }
-      if (dirLen < 0.001) continue;
-
       final isHead = run.last.face == path.last.face &&
           (run.last.grid - path.last.grid).distance < 0.001;
-      final shaft = <Offset>[for (final point in run) point.grid];
-      if (isHead) {
-        shaft[shaft.length - 1] =
-            run.last.grid - dir * math.min(headLen, dirLen * scaleFactor * 0.75);
-      }
+      final grids = <Offset>[for (final point in run) point.grid];
+      final joined = isHead ? _joinHead(grids, headLen) : null;
+      final shaft = joined?.shaft ?? grids;
 
       for (var s = 0; s < shaft.length - 1; s++) {
         _fillProjectedQuad(canvas, face, shaft[s], shaft[s + 1], half, fill, projectGrid);
@@ -1352,17 +1736,16 @@ class _ArrowCubePainter extends CustomPainter {
         }
       }
 
-      if (!isHead) continue;
-      final side = Offset(-dir.dy, dir.dx) * headHalf;
-      final headBase = shaft.last;
+      if (joined == null) continue;
+      final side = Offset(-joined.dir.dy, joined.dir.dx) * headHalf;
       _fillScreen(canvas, [
-        projectGrid(face, run.last.grid),
-        projectGrid(face, headBase + side),
-        projectGrid(face, headBase - side),
+        projectGrid(face, joined.tip),
+        projectGrid(face, joined.base + side),
+        projectGrid(face, joined.base - side),
       ], fill);
     }
 
-    _paintEdgeBridges(canvas, size, face, path, half, fill, shake);
+    _paintEdgeBridges(canvas, size, face, path, half, fill);
   }
 
   void _fillProjectedQuad(
@@ -1418,7 +1801,6 @@ class _ArrowCubePainter extends CustomPainter {
     List<SurfacePoint> path,
     double half,
     Paint paint,
-    Offset shake,
   ) {
     for (var i = 0; i < path.length - 1; i++) {
       final seamA = path[i];
@@ -1446,10 +1828,9 @@ class _ArrowCubePainter extends CustomPainter {
       Offset end(SurfacePoint seam, Offset dir, double sign) {
         final side = Offset(-dir.dy, dir.dx) * half * sign;
         return _projectSurface(
-              SurfacePoint(seam.face, seam.grid + side),
-              size,
-            ) +
-            shake;
+          SurfacePoint(seam.face, seam.grid + side),
+          size,
+        );
       }
 
       final aL = end(seamA, dirA, 1);
