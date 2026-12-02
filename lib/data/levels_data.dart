@@ -9,14 +9,12 @@ class LevelSummary {
   final String levelName;
   final String subtitle;
   final int totalArrows;
-  final int durationSeconds;
 
   const LevelSummary({
     required this.id,
     required this.levelName,
     required this.subtitle,
     required this.totalArrows,
-    required this.durationSeconds,
   });
 }
 
@@ -28,7 +26,6 @@ class _JsonLevelConfig {
   final int maxMistakes;
   final Map<CubeFace, int> arrowsPerSide;
   final int totalArrows;
-  final int durationSeconds;
 
   const _JsonLevelConfig({
     required this.id,
@@ -38,7 +35,6 @@ class _JsonLevelConfig {
     required this.maxMistakes,
     required this.arrowsPerSide,
     required this.totalArrows,
-    required this.durationSeconds,
   });
 
   factory _JsonLevelConfig.fromJson(Map<String, dynamic> json) {
@@ -56,7 +52,6 @@ class _JsonLevelConfig {
       maxMistakes: (json['maxMistakes'] as num?)?.toInt() ?? 3,
       arrowsPerSide: sides,
       totalArrows: (json['totalArrows'] as num?)?.toInt() ?? sumSides,
-      durationSeconds: (json['durationSeconds'] as num?)?.toInt() ?? 60,
     );
   }
 }
@@ -82,7 +77,6 @@ class LevelsData {
               levelName: cfg.levelName,
               subtitle: cfg.subtitle,
               totalArrows: cfg.totalArrows,
-              durationSeconds: cfg.durationSeconds,
             ),
           )
           .toList();
@@ -96,7 +90,6 @@ class LevelsData {
             totalArrows: _defaultCountsFor(lvl.id)
                 .values
                 .fold<int>(0, (sum, count) => sum + count),
-            durationSeconds: lvl.durationSeconds,
           ),
         )
         .toList();
@@ -401,7 +394,6 @@ class LevelsData {
       gridCols: 6,
       gridRows: 6,
       maxMistakes: 3,
-      durationSeconds: 90,
       arrows: [
         CanvasArrow(
           id: 1,
@@ -419,7 +411,6 @@ class LevelsData {
       gridCols: 7,
       gridRows: 7,
       maxMistakes: 3,
-      durationSeconds: 105,
       arrows: const [],
     ),
 
@@ -431,7 +422,6 @@ class LevelsData {
       gridCols: 7,
       gridRows: 7,
       maxMistakes: 3,
-      durationSeconds: 120,
       arrows: const [],
     ),
 
@@ -443,7 +433,6 @@ class LevelsData {
       gridCols: 8,
       gridRows: 8,
       maxMistakes: 3,
-      durationSeconds: 135,
       arrows: const [],
     ),
 
@@ -455,7 +444,6 @@ class LevelsData {
       gridCols: 8,
       gridRows: 8,
       maxMistakes: 3,
-      durationSeconds: 150,
       arrows: const [],
     ),
 
@@ -467,7 +455,6 @@ class LevelsData {
       gridCols: 9,
       gridRows: 9,
       maxMistakes: 3,
-      durationSeconds: 165,
       arrows: const [],
     ),
   ];
@@ -483,7 +470,6 @@ class LevelsData {
         gridCols: cached.gridCols,
         gridRows: cached.gridRows,
         maxMistakes: cached.maxMistakes,
-        durationSeconds: cached.durationSeconds,
         walls: cached.walls,
         exits: cached.exits,
         arrows: cached.arrows.map((a) => a.clone()).toList(),
@@ -575,7 +561,6 @@ class LevelsData {
       gridCols: gridSize,
       gridRows: gridSize,
       maxMistakes: config?.maxMistakes ?? base.maxMistakes,
-      durationSeconds: config?.durationSeconds ?? base.durationSeconds,
       walls: base.walls,
       exits: base.exits,
       arrows: _weaveAcrossEdges(arrows, gridSize.toDouble()),
@@ -588,7 +573,6 @@ class LevelsData {
       gridCols: built.gridCols,
       gridRows: built.gridRows,
       maxMistakes: built.maxMistakes,
-      durationSeconds: built.durationSeconds,
       walls: built.walls,
       exits: built.exits,
       arrows: built.arrows.map((a) => a.clone()).toList(),

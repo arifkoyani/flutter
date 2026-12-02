@@ -1348,21 +1348,10 @@ class _ArrowCubePainter extends CustomPainter {
       points = points.map((pt) => pivot + (pt - pivot) * scaleFactor).toList();
     }
 
-<<<<<<< HEAD
-    final shaftHalf = 0.08 * scaleFactor;
-    final headLen = 0.34 * scaleFactor;
-    final headHalf = 0.17 * scaleFactor;
-    final joined = _joinHead(points, headLen);
-=======
-       final shaftHalf = 0.04 * scaleFactor;
+    final shaftHalf = 0.04 * scaleFactor;
     final headLen = 0.17 * scaleFactor;
     final headHalf = 0.085 * scaleFactor;
-
-    final headBase =
-        points.last - dir * math.min(headLen, deltaLen * scaleFactor * 0.75);
-    final shaft = List<Offset>.from(points);
-    shaft[shaft.length - 1] = headBase;
->>>>>>> d198840 (asdasd)
+    final joined = _joinHead(points, headLen);
 
     final fill = Paint()..color = arrowColor;
     // Sharp flat-cut tail and crisp mitered corner joints keep every arrow a uniform width.

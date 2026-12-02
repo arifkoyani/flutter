@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -33,14 +32,10 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   int _mistakes = 0;
   final Set<int> _mistakenArrowIds = {};
   int _remainingArrows = 0;
-  int _remainingSeconds = 60;
   int _levelRunCount = 0;
   bool _isGameOver = false;
   bool _isVictory = false;
-  bool _isTimeUp = false;
   bool _isAppPaused = false;
-
-  Timer? _countdownTimer;
   late final GyroParallaxController _parallaxController;
   late final AnimationController _mistakeFlashController;
   late final Animation<double> _mistakeFlashAnimation;
@@ -92,7 +87,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _countdownTimer?.cancel();
     _parallaxController.dispose();
     _mistakeFlashController.dispose();
     super.dispose();
@@ -111,8 +105,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
           setState(() {
             _isAppPaused = true;
           });
-          _countdownTimer?.cancel();
-          _countdownTimer = null;
         }
         break;
       case AppLifecycleState.resumed:
@@ -121,9 +113,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
           setState(() {
             _isAppPaused = false;
           });
-          if (!_isGameOver && !_isVictory && _remainingSeconds > 0) {
-            _startCountdown();
-          }
         }
         break;
     }
@@ -137,52 +126,15 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   }
 
   void _loadLevel(int id) {
-    _countdownTimer?.cancel();
     _levelRunCount++;
     _level = LevelsData.getLevel(id);
     _arrows = _level.arrows.map((a) => a.clone()).toList();
     _mistakes = 0;
     _mistakenArrowIds.clear();
     _remainingArrows = _arrows.length;
-    _remainingSeconds = _level.durationSeconds;
     _isGameOver = false;
     _isVictory = false;
-    _isTimeUp = false;
     _mistakeFlashController.reset();
-    _startCountdown();
-  }
-
-  void _startCountdown() {
-    _countdownTimer?.cancel();
-    if (_isAppPaused || _isGameOver || _isVictory) return;
-    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || _isGameOver || _isVictory || _isAppPaused) {
-        timer.cancel();
-        return;
-      }
-      if (_remainingSeconds <= 1) {
-        timer.cancel();
-        setState(() {
-          _remainingSeconds = 0;
-        });
-        _onTimeUp();
-      } else {
-        setState(() {
-          _remainingSeconds--;
-        });
-      }
-    });
-  }
-
-  void _onTimeUp() {
-    if (_isGameOver || _isVictory) return;
-    _isTimeUp = true;
-    _mistakeFlashController.forward(from: 0.0);
-    if (PreferencesService.instance.isVibrationOn) {
-      HapticFeedback.mediumImpact();
-    }
-    AudioService.instance.playGameOverSound();
-    _handleGameOver();
   }
 
   void _resetCurrentLevel() {
@@ -239,7 +191,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
 
   Future<void> _handleVictory() async {
     _isVictory = true;
-    _countdownTimer?.cancel();
 
     // Play stage complete win sound effect
     AudioService.instance.playWinSound();
@@ -269,7 +220,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
 
   void _handleGameOver() {
     _isGameOver = true;
-    _countdownTimer?.cancel();
 
     showDialog(
       context: context,
@@ -314,19 +264,12 @@ class _GamePlayScreenState extends State<GamePlayScreen>
             ),
             tooltip: 'Settings',
             onPressed: () async {
-              _countdownTimer?.cancel();
               await Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (context) => const SettingScreen(),
                 ),
               );
-              if (mounted &&
-                  !_isGameOver &&
-                  !_isVictory &&
-                  _remainingSeconds > 0) {
-                _startCountdown();
-              }
             },
           ),
           const SizedBox(width: 4),
@@ -474,70 +417,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
     );
   }
 
-  String _formatTime(int totalSeconds) {
-    final minutes = totalSeconds ~/ 60;
-    final seconds = totalSeconds % 60;
-    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-  }
-
-  Widget _buildTimerHud() {
-    final isLowTime = _remainingSeconds <= 10;
-    final accentColor = isLowTime ? const Color(0xFFFF3B30) : primaryOrange;
-    return Center(
-      child: Container(
-        key: const ValueKey('level_countdown_timer'),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-          border: Border.all(
-            color: isLowTime
-                ? const Color(0xFFFF3B30).withValues(alpha: 0.35)
-                : const Color(0xFFEEEEEE),
-            width: 1.2,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.timer_rounded,
-              size: 18,
-              color: accentColor,
-            ),
-            const SizedBox(width: 6),
-            const Text(
-              'TIME',
-              style: TextStyle(
-                color: Color(0xFF8E8E93),
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.0,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _formatTime(_remainingSeconds),
-              style: TextStyle(
-                color: isLowTime ? const Color(0xFFFF3B30) : Colors.black,
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildArrowsLeftHud() {
     return Center(
       child: Container(
@@ -598,8 +477,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
         const SizedBox(height: 8),
         _buildLivesHud(),
         const SizedBox(height: 6),
-        _buildTimerHud(),
-        const SizedBox(height: 6),
         _buildArrowsLeftHud(),
         const SizedBox(height: 6),
       ],
@@ -629,8 +506,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
           Positioned.fill(
             child: IgnorePointer(
               child: CubeTutorialOverlay(
-                totalDurationSeconds: _level.durationSeconds,
-                remainingSeconds: _remainingSeconds,
+                key: ValueKey('cube_tutorial_${_level.id}_$_levelRunCount'),
                 isActive: !_isGameOver && !_isVictory && !_isAppPaused,
               ),
             ),
@@ -641,8 +517,6 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                 alignment: const Alignment(0.0, 0.80),
                 child: TapToRotateHintBar(
                   key: ValueKey('tap_to_rotate_${_level.id}_$_levelRunCount'),
-                  totalDurationSeconds: _level.durationSeconds,
-                  remainingSeconds: _remainingSeconds,
                   isActive: !_isGameOver && !_isVictory && !_isAppPaused,
                 ),
               ),
@@ -798,9 +672,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
               ),
               const SizedBox(height: 6),
               Text(
-                _isTimeUp
-                    ? "Time's up!\nTry clearing the arrows before time runs out!"
-                    : 'You made ${_level.maxMistakes} mistakes.\nCheck the path of the arrows carefully!',
+                'You made ${_level.maxMistakes} mistakes.\nCheck the path of the arrows carefully!',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: Color(0xFF666666),

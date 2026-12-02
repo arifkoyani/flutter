@@ -15,8 +15,7 @@
         "top": 6,
         "bottom": 6
       },
-      "totalArrows": 39,
-      "durationSeconds": 30
+      "totalArrows": 39
     },
     {
       "id": 2,
@@ -32,8 +31,7 @@
         "top": 9,
         "bottom": 9
       },
-      "totalArrows": 58,
-      "durationSeconds": 45
+      "totalArrows": 58
     },
     {
       "id": 3,
@@ -49,8 +47,7 @@
         "top": 12,
         "bottom": 12
       },
-      "totalArrows": 80,
-      "durationSeconds": 60
+      "totalArrows": 80
     },
     {
       "id": 4,
@@ -66,8 +63,7 @@
         "top": 16,
         "bottom": 16
       },
-      "totalArrows": 105,
-      "durationSeconds": 75
+      "totalArrows": 105
     },
     {
       "id": 5,
@@ -83,8 +79,7 @@
         "top": 21,
         "bottom": 21
       },
-      "totalArrows": 137,
-      "durationSeconds": 90
+      "totalArrows": 137
     },
     {
       "id": 6,
@@ -100,8 +95,7 @@
         "top": 26,
         "bottom": 26
       },
-      "totalArrows": 165,
-      "durationSeconds": 80
+      "totalArrows": 165
     },
     {
       "id": 7,
@@ -117,8 +111,7 @@
         "top": 31,
         "bottom": 31
       },
-      "totalArrows": 197,
-      "durationSeconds": 95
+      "totalArrows": 197
     },
     {
       "id": 8,
@@ -134,8 +127,7 @@
         "top": 39,
         "bottom": 39
       },
-      "totalArrows": 246,
-      "durationSeconds": 130
+      "totalArrows": 246
     },
     {
       "id": 9,
@@ -151,8 +143,7 @@
         "top": 45,
         "bottom": 45
       },
-      "totalArrows": 282,
-      "durationSeconds": 160
+      "totalArrows": 282
     },
     {
       "id": 10,
@@ -168,8 +159,7 @@
         "top": 56,
         "bottom": 56
       },
-      "totalArrows": 352,
-      "durationSeconds": 190
+      "totalArrows": 352
     }
   ]
 }

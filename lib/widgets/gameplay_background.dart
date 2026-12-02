@@ -219,19 +219,53 @@ class _GameplayBackgroundPainter extends CustomPainter {
 
 enum _HintSlotPhase { shiftSide, rotateAngle, zoomInOut, none }
 
+/// Tracks elapsed seconds for non-blocking stage 1–2 tutorial cues without relying
+/// on a gameplay countdown timer, pausing automatically while inactive.
+mixin _TutorialClockMixin<T extends StatefulWidget> on State<T> {
+  static const int maxTutorialSeconds = 23;
+
+  Timer? _clockTimer;
+  int tutorialElapsedSeconds = 0;
+
+  bool get isTutorialActive;
+  void onTutorialTick() {}
+
+  void syncTutorialClock() {
+    final shouldTick =
+        isTutorialActive && tutorialElapsedSeconds < maxTutorialSeconds;
+    if (shouldTick && _clockTimer == null) {
+      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || !isTutorialActive) return;
+        setState(() {
+          tutorialElapsedSeconds++;
+          onTutorialTick();
+        });
+        if (tutorialElapsedSeconds >= maxTutorialSeconds) {
+          _clockTimer?.cancel();
+          _clockTimer = null;
+        }
+      });
+    } else if (!shouldTick && _clockTimer != null) {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
+  }
+
+  void disposeTutorialClock() {
+    _clockTimer?.cancel();
+    _clockTimer = null;
+  }
+}
+
 /// Subtle monochrome hint slot positioned below the cube that displays:
-/// - `0%–30%`: `"Shift any side"` alongside the 4-way directional tutorial
-/// - `30%–50%` (up to 10s): slow rotate icon + `"rotate any angle"`
-/// - `50%–75%`: `"zoom in & out"` alongside the two-thumb pinch tutorial
+/// - `0s–8s`: `"Shift any side"` alongside the 4-way directional tutorial
+/// - `9s–14s`: slow rotate icon + `"rotate any angle"`
+/// - `15s–22s`: `"zoom in & out"` alongside the two-thumb pinch tutorial
 class TapToRotateHintBar extends StatefulWidget {
-  final int totalDurationSeconds;
-  final int remainingSeconds;
   final bool isActive;
 
   const TapToRotateHintBar({
     super.key,
-    required this.totalDurationSeconds,
-    required this.remainingSeconds,
     required this.isActive,
   });
 
@@ -239,7 +273,8 @@ class TapToRotateHintBar extends StatefulWidget {
   State<TapToRotateHintBar> createState() => _TapToRotateHintBarState();
 }
 
-class _TapToRotateHintBarState extends State<TapToRotateHintBar> {
+class _TapToRotateHintBarState extends State<TapToRotateHintBar>
+    with _TutorialClockMixin {
   static const TextStyle _hintTextStyle = TextStyle(
     color: Color(0xFF6B7280),
     fontSize: 12.5,
@@ -250,25 +285,23 @@ class _TapToRotateHintBarState extends State<TapToRotateHintBar> {
   Timer? _rotateTimer;
   double _turns = 0.0;
 
+  @override
+  bool get isTutorialActive => widget.isActive;
+
+  @override
+  void onTutorialTick() => _syncRotateTimer();
+
   _HintSlotPhase get _phase {
-    if (!widget.isActive || widget.totalDurationSeconds <= 0) {
+    if (!widget.isActive) {
       return _HintSlotPhase.none;
     }
-    final elapsed = (widget.totalDurationSeconds - widget.remainingSeconds)
-        .clamp(0, widget.totalDurationSeconds);
-    final progress = elapsed / widget.totalDurationSeconds;
-    if (progress < 0.30) {
+    if (tutorialElapsedSeconds < 9) {
       return _HintSlotPhase.shiftSide;
     }
-    if (progress < 0.50) {
-      final startSec = (widget.totalDurationSeconds * 0.30).ceil();
-      final elapsedSinceStart = elapsed - startSec;
-      if (elapsedSinceStart >= 0 && elapsedSinceStart < 10) {
-        return _HintSlotPhase.rotateAngle;
-      }
-      return _HintSlotPhase.none;
+    if (tutorialElapsedSeconds < 15) {
+      return _HintSlotPhase.rotateAngle;
     }
-    if (progress < 0.75) {
+    if (tutorialElapsedSeconds < _TutorialClockMixin.maxTutorialSeconds) {
       return _HintSlotPhase.zoomInOut;
     }
     return _HintSlotPhase.none;
@@ -277,12 +310,14 @@ class _TapToRotateHintBarState extends State<TapToRotateHintBar> {
   @override
   void initState() {
     super.initState();
+    syncTutorialClock();
     _syncRotateTimer();
   }
 
   @override
   void didUpdateWidget(covariant TapToRotateHintBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    syncTutorialClock();
     _syncRotateTimer();
   }
 
@@ -302,6 +337,7 @@ class _TapToRotateHintBarState extends State<TapToRotateHintBar> {
 
   @override
   void dispose() {
+    disposeTutorialClock();
     _rotateTimer?.cancel();
     super.dispose();
   }
@@ -353,18 +389,14 @@ class _TapToRotateHintBarState extends State<TapToRotateHintBar> {
 
 enum _CubeTutorialPhase { none, rotate, pinchZoom }
 
-/// Percentage-timed non-blocking tutorial overlay positioned around the 3D cube:
-/// - 0% to 30% of level duration: directional rotate arrows on all 4 sides
-/// - 50% to 75% of level duration: two-thumb pinch zoom-in / zoom-out cue
+/// Non-blocking tutorial overlay positioned around the 3D cube:
+/// - `0s–8s`: directional rotate arrows on all 4 sides
+/// - `15s–22s`: two-thumb pinch zoom-in / zoom-out cue
 class CubeTutorialOverlay extends StatefulWidget {
-  final int totalDurationSeconds;
-  final int remainingSeconds;
   final bool isActive;
 
   const CubeTutorialOverlay({
     super.key,
-    required this.totalDurationSeconds,
-    required this.remainingSeconds,
     required this.isActive,
   });
 
@@ -372,23 +404,28 @@ class CubeTutorialOverlay extends StatefulWidget {
   State<CubeTutorialOverlay> createState() => _CubeTutorialOverlayState();
 }
 
-class _CubeTutorialOverlayState extends State<CubeTutorialOverlay> {
+class _CubeTutorialOverlayState extends State<CubeTutorialOverlay>
+    with _TutorialClockMixin {
   static const Color primaryOrange = Color(0xFFFF550D);
 
   Timer? _motionTimer;
   bool _motionForward = false;
 
+  @override
+  bool get isTutorialActive => widget.isActive;
+
+  @override
+  void onTutorialTick() => _syncMotionTimer();
+
   _CubeTutorialPhase get _phase {
-    if (!widget.isActive || widget.totalDurationSeconds <= 0) {
+    if (!widget.isActive) {
       return _CubeTutorialPhase.none;
     }
-    final elapsed = (widget.totalDurationSeconds - widget.remainingSeconds)
-        .clamp(0, widget.totalDurationSeconds);
-    final progress = elapsed / widget.totalDurationSeconds;
-    if (progress < 0.30) {
+    if (tutorialElapsedSeconds < 9) {
       return _CubeTutorialPhase.rotate;
     }
-    if (progress >= 0.50 && progress < 0.75) {
+    if (tutorialElapsedSeconds >= 15 &&
+        tutorialElapsedSeconds < _TutorialClockMixin.maxTutorialSeconds) {
       return _CubeTutorialPhase.pinchZoom;
     }
     return _CubeTutorialPhase.none;
@@ -397,12 +434,14 @@ class _CubeTutorialOverlayState extends State<CubeTutorialOverlay> {
   @override
   void initState() {
     super.initState();
+    syncTutorialClock();
     _syncMotionTimer();
   }
 
   @override
   void didUpdateWidget(covariant CubeTutorialOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    syncTutorialClock();
     _syncMotionTimer();
   }
 
@@ -423,6 +462,7 @@ class _CubeTutorialOverlayState extends State<CubeTutorialOverlay> {
 
   @override
   void dispose() {
+    disposeTutorialClock();
     _motionTimer?.cancel();
     super.dispose();
   }

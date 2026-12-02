@@ -158,6 +158,7 @@ void main() {
         home: GamePlayScreen(levelId: 1),
       ),
     );
+    await tester.pumpAndSettle();
 
     final boardFinder = find.byType(PuzzleBoard);
     final center = tester.getCenter(boardFinder);
@@ -229,24 +230,11 @@ void main() {
       9: 282,
       10: 352,
     };
-    final expectedDurations = {
-      1: 30,
-      2: 45,
-      3: 60,
-      4: 75,
-      5: 90,
-      6: 80,
-      7: 95,
-      8: 130,
-      9: 160,
-      10: 190,
-    };
 
     for (final stageId in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       final level = LevelsData.getLevel(stageId);
       expect(level.arrows.length, expectedCounts[stageId],
           reason: 'Stage $stageId arrow count mismatch');
-      expect(level.durationSeconds, expectedDurations[stageId]);
 
       final rayReach = level.gridCols + 2.0;
       final grid = level.gridCols.toDouble();
@@ -374,14 +362,14 @@ void main() {
     }
   });
 
-  testWidgets('Level 1 syncs from levels.json, renders timer & remaining arrows below Lives',
+  testWidgets('Level 1 syncs from levels.json, shows Lives & Arrows with no timer, and fails only on lives',
       (WidgetTester tester) async {
     await LevelsData.load();
     expect(LevelsData.isLoaded, isTrue);
 
     final jsonLevel1 = LevelsData.getLevel(1);
     expect(jsonLevel1.name, 'First Steps');
-    expect(jsonLevel1.durationSeconds, 30);
+    expect(jsonLevel1.maxMistakes, 3);
     expect(jsonLevel1.arrows.length, 39);
 
     await tester.pumpWidget(
@@ -394,20 +382,16 @@ void main() {
     expect(find.byKey(const ValueKey('gameplay_background')), findsOneWidget);
     expect(find.text('Tap to Rotate'), findsNothing);
     expect(find.text('LIVES'), findsOneWidget);
-    expect(find.byKey(const ValueKey('level_countdown_timer')), findsOneWidget);
-    expect(find.text('TIME'), findsOneWidget);
-    expect(find.text('00:30'), findsOneWidget);
+    expect(find.byKey(const ValueKey('level_countdown_timer')), findsNothing);
+    expect(find.text('TIME'), findsNothing);
     expect(find.byKey(const ValueKey('remaining_arrows_counter')), findsOneWidget);
     expect(find.text('ARROWS'), findsOneWidget);
     expect(find.text('39'), findsOneWidget);
 
-    // Timer sits strictly below LIVES, and remaining arrows sits strictly below TIME
+    // Remaining arrows sits strictly below LIVES
     final livesBottom = tester.getBottomLeft(find.text('LIVES')).dy;
-    final timerTop = tester.getTopLeft(find.byKey(const ValueKey('level_countdown_timer'))).dy;
-    final timerBottom = tester.getBottomLeft(find.byKey(const ValueKey('level_countdown_timer'))).dy;
     final arrowsTop = tester.getTopLeft(find.byKey(const ValueKey('remaining_arrows_counter'))).dy;
-    expect(timerTop, greaterThan(livesBottom));
-    expect(arrowsTop, greaterThan(timerBottom));
+    expect(arrowsTop, greaterThan(livesBottom));
 
     // Tapping a clear arrow decrements remaining arrows from 39 to 38
     final board = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
@@ -415,14 +399,23 @@ void main() {
     await tester.pump();
     expect(find.text('38'), findsOneWidget);
 
-    // Advance 1 second and verify countdown updates
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('00:29'), findsOneWidget);
+    // Waiting with no mistakes does not trigger Stage Failed (no timer)
+    await tester.pump(const Duration(seconds: 40));
+    expect(find.text('Stage Failed'), findsNothing);
 
-    // Advance remaining 29 seconds to trigger time-up Stage Failed dialog
-    await tester.pump(const Duration(seconds: 29));
+    // Exhausting all 3 lives triggers Stage Failed
+    board.onArrowTap(board.arrows[1], false);
+    await tester.pump();
+    expect(find.text('Stage Failed'), findsNothing);
+
+    board.onArrowTap(board.arrows[2], false);
+    await tester.pump();
+    expect(find.text('Stage Failed'), findsNothing);
+
+    board.onArrowTap(board.arrows[3], false);
     await tester.pumpAndSettle();
     expect(find.text('Stage Failed'), findsOneWidget);
+    expect(find.textContaining('3 mistakes'), findsOneWidget);
   });
 
   testWidgets('Multiple clear arrows exit simultaneously in parallel',
@@ -434,6 +427,7 @@ void main() {
         home: GamePlayScreen(levelId: 1),
       ),
     );
+    await tester.pumpAndSettle();
 
     final boardFinder = find.byType(PuzzleBoard);
     final board = tester.widget<PuzzleBoard>(boardFinder);
@@ -474,6 +468,7 @@ void main() {
         home: GamePlayScreen(levelId: 1),
       ),
     );
+    await tester.pumpAndSettle();
 
     final boardFinder = find.byType(PuzzleBoard);
     final board = tester.widget<PuzzleBoard>(boardFinder);
@@ -622,7 +617,8 @@ void main() {
     );
     expect(find.text('Stage 6: Frozen Peaks'), findsOneWidget);
     expect(find.text('165'), findsOneWidget);
-    expect(find.text('01:20'), findsOneWidget);
+    expect(find.text('TIME'), findsNothing);
+    expect(find.byKey(const ValueKey('level_countdown_timer')), findsNothing);
   });
 
   test('GameDatabase persists completed stages and unlocks across app restarts',
@@ -657,7 +653,7 @@ void main() {
     }
   });
 
-  testWidgets('Minimizing app pauses gameplay timer and resumes cleanly on return',
+  testWidgets('Minimizing app pauses tutorial & input and resumes cleanly on return',
       (WidgetTester tester) async {
     await LevelsData.load();
 
@@ -666,23 +662,34 @@ void main() {
         home: GamePlayScreen(levelId: 1),
       ),
     );
-    expect(find.text('00:30'), findsOneWidget);
+    expect(find.text('TIME'), findsNothing);
+    expect(find.text('Shift any side'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 3));
-    expect(find.text('00:27'), findsOneWidget);
+    expect(find.text('Shift any side'), findsOneWidget);
 
-    // Minimize / background app: timer must stop and not trigger Stage Failed
+    // Minimize / background app: tutorial progression and gameplay taps pause
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
     await tester.pump(const Duration(seconds: 40));
-    expect(find.text('00:27'), findsOneWidget);
     expect(find.text('Stage Failed'), findsNothing);
+    expect(find.text('rotate any angle'), findsNothing);
 
-    // Return to app: timer resumes from 00:27
+    final board = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
+    board.onArrowTap(board.arrows.first, true);
+    await tester.pump();
+    expect(find.text('39'), findsOneWidget);
+
+    // Return to app: tutorial resumes from where it paused and taps work again
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
-    await tester.pump(const Duration(seconds: 2));
-    expect(find.text('00:25'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('rotate any angle'), findsOneWidget);
+
+    board.onArrowTap(board.arrows.first, true);
+    await tester.pump();
+    expect(find.text('38'), findsOneWidget);
   });
 
   testWidgets(
