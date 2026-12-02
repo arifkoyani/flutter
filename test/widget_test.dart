@@ -248,65 +248,127 @@ void main() {
           reason: 'Stage $stageId arrow count mismatch');
       expect(level.durationSeconds, expectedDurations[stageId]);
 
-      final maxCoord = level.gridCols - 0.3;
       final rayReach = level.gridCols + 2.0;
+      final grid = level.gridCols.toDouble();
 
       for (final face in CubeFace.values) {
-        final faceArrows = level.arrows
-            .where((a) => a.placedOn == face)
-            .map((a) => a.clone())
-            .toList();
-        expect(faceArrows, isNotEmpty, reason: 'Stage $stageId $face should have arrows');
+        final faceArrows =
+            level.arrows.where((a) => a.placedOn == face).toList();
+        expect(faceArrows, isNotEmpty,
+            reason: 'Stage $stageId $face should have arrows');
+      }
 
-        // Verify bounds and zero overlap across all arrows on this face
-        for (int i = 0; i < faceArrows.length; i++) {
-          final a = faceArrows[i];
-          for (final pt in a.points) {
-            expect(pt.dx, inInclusiveRange(0.3, maxCoord));
-            expect(pt.dy, inInclusiveRange(0.3, maxCoord));
-          }
-          for (int j = i + 1; j < faceArrows.length; j++) {
-            final b = faceArrows[j];
-            for (int sa = 0; sa < a.points.length - 1; sa++) {
-              for (int sb = 0; sb < b.points.length - 1; sb++) {
-                final d = segToSegDist(
-                  a.points[sa],
-                  a.points[sa + 1],
-                  b.points[sb],
-                  b.points[sb + 1],
-                );
-                expect(d, greaterThanOrEqualTo(0.50),
-                    reason:
-                        'Stage $stageId Arrows ${a.id} and ${b.id} on $face too close ($d)');
-              }
-            }
+      final crossing = level.arrows.where((a) => a.crossesEdge).length;
+      final straightShare =
+          (level.arrows.length - crossing) / level.arrows.length;
+      // The opening stage is sparse enough that about one arrow in ten stays
+      // on a single face. Denser stages still fold every arrow that has a
+      // free path onto the next face.
+      if (stageId == 1) {
+        expect(straightShare, lessThanOrEqualTo(0.10),
+            reason:
+                'Stage $stageId straight share $straightShare ($crossing crossing)');
+      } else if (stageId < 9) {
+        expect(crossing, greaterThan(0),
+            reason: 'Stage $stageId should fold some arrows across edges');
+      }
+
+      for (final arrow in level.arrows) {
+        for (final point in arrow.route) {
+          expect(point.grid.dx, inInclusiveRange(-0.001, grid + 0.001));
+          expect(point.grid.dy, inInclusiveRange(-0.001, grid + 0.001));
+        }
+        if (!arrow.crossesEdge) continue;
+        final faces = arrow.route.map((point) => point.face).toSet();
+        expect(faces.length, greaterThan(1),
+            reason: 'Stage $stageId arrow ${arrow.id} should span faces');
+        expect(arrow.route.last.face, arrow.placedOn);
+        expect(arrow.route.last.grid, arrow.tip);
+      }
+
+      for (final face in CubeFace.values) {
+        final segs = <({int id, Offset a, Offset b})>[];
+        for (final arrow in level.arrows) {
+          for (final segment in arrow.surfaceSegments) {
+            if (segment.face != face) continue;
+            segs.add((id: arrow.id, a: segment.a, b: segment.b));
           }
         }
+        for (var i = 0; i < segs.length; i++) {
+          for (var j = i + 1; j < segs.length; j++) {
+            if (segs[i].id == segs[j].id) continue;
+            final d = segToSegDist(segs[i].a, segs[i].b, segs[j].a, segs[j].b);
+            expect(d, greaterThanOrEqualTo(0.50),
+                reason:
+                    'Stage $stageId arrows ${segs[i].id} and ${segs[j].id} on $face too close ($d)');
+          }
+        }
+      }
 
-        // Verify 100% solvability using PuzzleBoard's exact _isPathClear logic
-        final remaining = List<CanvasArrow>.from(faceArrows);
-        while (remaining.isNotEmpty) {
-          final clearArrow = remaining.where((arrow) {
-            final tip = arrow.tip;
-            final dir = arrow.exitDirection.unitVector;
-            for (double step = 0.4; step <= rayReach; step += 0.3) {
-              final probe = Offset(tip.dx + dir.dx * step, tip.dy + dir.dy * step);
-              for (final other in remaining) {
-                if (other.id == arrow.id) continue;
-                for (int i = 0; i < other.points.length - 1; i++) {
-                  if (distToSeg(probe, other.points[i], other.points[i + 1]) <
-                      0.45) {
-                    return false;
-                  }
+      // Global solvability. A tail that crosses onto another face can block
+      // arrows there, so faces are no longer independent.
+      final remaining = List<CanvasArrow>.from(level.arrows);
+      while (remaining.isNotEmpty) {
+        final clearArrow = remaining.where((arrow) {
+          final tip = arrow.tip;
+          final dir = arrow.exitDirection.unitVector;
+          for (double step = 0.4; step <= rayReach; step += 0.3) {
+            final probe = Offset(tip.dx + dir.dx * step, tip.dy + dir.dy * step);
+            for (final other in remaining) {
+              if (other.id == arrow.id) continue;
+              for (final segment in other.surfaceSegments) {
+                if (segment.face != arrow.placedOn) continue;
+                if (distToSeg(probe, segment.a, segment.b) < 0.45) {
+                  return false;
                 }
               }
             }
-            return true;
-          }).toList();
-          expect(clearArrow, isNotEmpty,
-              reason:
-                  'Deadlock on Stage $stageId $face with ${remaining.map((e) => e.id).toList()}');
-          remaining.remove(clearArrow.first);
+          }
+          return true;
+        }).toList();
+        expect(clearArrow, isNotEmpty,
+            reason:
+                'Deadlock on Stage $stageId with ${remaining.map((e) => e.id).toList()}');
+        remaining.remove(clearArrow.first);
+      }
+    }
+  });
+
+  test('Cube edge seams meet in 3D and continue onto the neighbor', () {
+    const grid = 6.0;
+    for (final face in CubeFace.values) {
+      for (final dir in ArrowDirection.values) {
+        final neighbor = CubeGeometry.neighbor(face, dir);
+        expect(neighbor, isNotNull, reason: '$face $dir');
+        final inward = CubeGeometry.inwardDirection(neighbor!, face);
+        expect(inward.distance, closeTo(1, 0.001));
+
+        for (final t in [1.2, 3.0, 4.6]) {
+          final seam = switch (dir) {
+            ArrowDirection.up => Offset(t, 0),
+            ArrowDirection.down => Offset(t, grid),
+            ArrowDirection.left => Offset(0, t),
+            ArrowDirection.right => Offset(grid, t),
+          };
+          final mapped = CubeGeometry.mapAcross(face, seam, neighbor, grid);
+          expect(mapped, isNotNull, reason: '$face $dir t=$t');
+          final worldA = CubeGeometry.worldOnFace(face, seam, grid);
+          final worldB = CubeGeometry.worldOnFace(neighbor, mapped!, grid);
+          expect((worldA - worldB).length, lessThan(1e-6),
+              reason: '$face -> $neighbor at $seam vs $mapped');
+
+          final stepped = mapped + inward * 0.3;
+          expect(stepped.dx, inInclusiveRange(0, grid));
+          expect(stepped.dy, inInclusiveRange(0, grid));
+
+          final before = seam - dir.unitVector * 0.3;
+          final approach = CubeGeometry.worldOnFace(face, before, grid);
+          final depart = CubeGeometry.worldOnFace(neighbor, stepped, grid);
+          final into = worldA - approach;
+          final out = depart - worldB;
+          final dot = into.x * out.x + into.y * out.y + into.z * out.z;
+          expect(dot, greaterThan(-0.05),
+              reason: '$face $dir should not reverse across the edge');
         }
       }
     }

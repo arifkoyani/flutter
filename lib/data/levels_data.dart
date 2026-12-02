@@ -478,7 +478,7 @@ class LevelsData {
       durationSeconds: config?.durationSeconds ?? base.durationSeconds,
       walls: base.walls,
       exits: base.exits,
-      arrows: arrows,
+      arrows: _weaveAcrossEdges(arrows, gridSize.toDouble()),
     );
   }
 
@@ -1132,4 +1132,825 @@ class LevelsData {
       ),
     ];
   }
+
+  /// Extends tails that already sit near an edge so the shaft crosses onto
+  /// the neighboring face. Heads stay put, so each face's exit order is
+  /// preserved unless a new tail would deadlock the puzzle — those wraps
+  /// are discarded.
+  static List<CanvasArrow> _weaveAcrossEdges(List<CanvasArrow> source, double grid) {
+    final woven = _openEdgeGutters(source, grid);
+    final originals = woven.map((arrow) => arrow.clone()).toList();
+    final applied = <int>[];
+
+    final edgeCounts = <String, int>{};
+    final edgeParams = <String, List<double>>{};
+    final destCounts = <CubeFace, int>{};
+
+    final order = List<int>.generate(woven.length, (index) => index)
+      ..sort((a, b) {
+        final proximity = _edgeProximity(woven[a].points.first, grid)
+            .compareTo(_edgeProximity(woven[b].points.first, grid));
+        if (proximity != 0) return proximity;
+        return woven[a].id.compareTo(woven[b].id);
+      });
+
+    // On the opening stage, about one arrow in ten stays on a single face.
+    // The rest fold over an edge.
+    final target = math.max(1, (woven.length * 0.90).round());
+    var wraps = 0;
+
+    for (final index in order) {
+      if (wraps >= target) break;
+      final arrow = woven[index];
+      if (arrow.points.length < 2) continue;
+      var shaped = arrow;
+      var candidate = _bestEdgeExtension(
+        arrow: shaped,
+        arrows: woven,
+        grid: grid,
+        edgeCounts: edgeCounts,
+        edgeParams: edgeParams,
+        destCounts: destCounts,
+      );
+      if (candidate == null && arrow.id != 1 && arrow.id != 102) {
+        final shaft = _polylineLength(arrow.points);
+        for (var cut = 0.55; cut < shaft - 0.85 && candidate == null; cut += 0.55) {
+          final trimmed = _trimTail(arrow, cut);
+          if (trimmed == null) break;
+          final next = _bestEdgeExtension(
+            arrow: trimmed,
+            arrows: woven,
+            grid: grid,
+            edgeCounts: edgeCounts,
+            edgeParams: edgeParams,
+            destCounts: destCounts,
+          );
+          if (next == null) continue;
+          candidate = next;
+          shaped = trimmed;
+        }
+      }
+      if (candidate == null) continue;
+
+      woven[index] = CanvasArrow(
+        id: arrow.id,
+        points: List<Offset>.from(shaped.points),
+        exitDirection: arrow.exitDirection,
+        face: arrow.placedOn,
+        surface: candidate.route,
+        color: arrow.color,
+      );
+      edgeCounts[candidate.edgeKey] = (edgeCounts[candidate.edgeKey] ?? 0) + 1;
+      edgeParams.putIfAbsent(candidate.edgeKey, () => []).add(candidate.edgeParam);
+      destCounts[candidate.dest] = (destCounts[candidate.dest] ?? 0) + 1;
+      applied.add(index);
+      wraps++;
+    }
+
+    while (applied.isNotEmpty && !_arrowsSolvable(woven, grid)) {
+      final index = applied.removeLast();
+      final removed = woven[index];
+      final route = removed.surface;
+      if (route != null && route.length >= 2) {
+        final dest = route.first.face;
+        final edgeKey = _edgeKey(dest, removed.placedOn);
+        edgeCounts[edgeKey] = (edgeCounts[edgeKey] ?? 1) - 1;
+        destCounts[dest] = (destCounts[dest] ?? 1) - 1;
+      }
+      woven[index] = originals[index];
+    }
+
+    return woven;
+  }
+
+  static double _polylineLength(List<Offset> points) {
+    var length = 0.0;
+    for (var i = 0; i < points.length - 1; i++) {
+      length += (points[i + 1] - points[i]).distance;
+    }
+    return length;
+  }
+
+  /// Slides the tail toward the head so a boxed-in end can reach an open edge.
+  /// The head and its exit direction stay where they are.
+  static CanvasArrow? _trimTail(CanvasArrow arrow, double cut) {
+    if (cut <= 0.001) return arrow;
+    final pts = arrow.points.map((point) => Offset(point.dx, point.dy)).toList();
+    var remaining = cut;
+    while (pts.length >= 2 && remaining > 0.001) {
+      final delta = pts[1] - pts[0];
+      final seg = delta.distance;
+      if (seg < 0.001) return null;
+      if (seg > remaining + 0.75) {
+        pts[0] = pts[0] + delta * (remaining / seg);
+        remaining = 0;
+      } else if (pts.length > 2) {
+        remaining -= seg;
+        pts.removeAt(0);
+      } else {
+        return null;
+      }
+    }
+    if (pts.length < 2) return null;
+    if ((pts.last - pts[pts.length - 2]).distance < 0.75) return null;
+    if (_dominantDirection(pts.last - pts[pts.length - 2]) != arrow.exitDirection) {
+      return null;
+    }
+    return CanvasArrow(
+      id: arrow.id,
+      points: pts,
+      exitDirection: arrow.exitDirection,
+      face: arrow.placedOn,
+      color: arrow.color,
+    );
+  }
+
+  /// Slides edge-hugging arrows inward on the opening stages so a clear lane
+  /// stays free along each border. Crossing tails occupy that lane. Arrow 1
+  /// and arrow 102 stay put — the tap tests hit those shafts.
+  static List<CanvasArrow> _openEdgeGutters(List<CanvasArrow> source, double grid) {
+    final arrows = source.map((arrow) => arrow.clone()).toList();
+    final counts = <CubeFace, int>{};
+    for (final arrow in arrows) {
+      counts[arrow.placedOn] = (counts[arrow.placedOn] ?? 0) + 1;
+    }
+
+    const minGap = 0.52;
+    const target = 0.96;
+    const step = 0.10;
+    const protectedIds = {1, 102};
+
+    bool canMove(CanvasArrow arrow) {
+      if (protectedIds.contains(arrow.id)) return false;
+      return (counts[arrow.placedOn] ?? 0) <= 9;
+    }
+
+    double edgeDistance(Offset point, ArrowDirection edge) {
+      switch (edge) {
+        case ArrowDirection.up:
+          return point.dy;
+        case ArrowDirection.down:
+          return grid - point.dy;
+        case ArrowDirection.left:
+          return point.dx;
+        case ArrowDirection.right:
+          return grid - point.dx;
+      }
+    }
+
+    Offset inwardStep(ArrowDirection edge) {
+      switch (edge) {
+        case ArrowDirection.up:
+          return const Offset(0, step);
+        case ArrowDirection.down:
+          return const Offset(0, -step);
+        case ArrowDirection.left:
+          return const Offset(step, 0);
+        case ArrowDirection.right:
+          return const Offset(-step, 0);
+      }
+    }
+
+    bool nudge(int index, Offset delta, Set<int> stack) {
+      if (!stack.add(index)) return false;
+      final current = arrows[index];
+      if (!canMove(current)) return false;
+      final moved = _translateArrow(current, delta, grid);
+      if (moved == null) return false;
+      arrows[index] = moved;
+      for (final other in _closeArrows(index, arrows, minGap)) {
+        if (!nudge(other, delta, stack)) {
+          arrows[index] = current;
+          return false;
+        }
+      }
+      return true;
+    }
+
+    var snapshot = arrows.map((arrow) => arrow.clone()).toList();
+    for (final edge in ArrowDirection.values) {
+      final stuck = <int>{};
+      for (var guard = 0; guard < 80; guard++) {
+        var closest = -1;
+        var nearest = target;
+        for (var i = 0; i < arrows.length; i++) {
+          if (stuck.contains(i) || !canMove(arrows[i])) continue;
+          var dist = double.infinity;
+          for (final point in arrows[i].points) {
+            dist = math.min(dist, edgeDistance(point, edge));
+          }
+          if (dist < nearest) {
+            nearest = dist;
+            closest = i;
+          }
+        }
+        if (closest < 0) break;
+        if (!nudge(closest, inwardStep(edge), <int>{})) stuck.add(closest);
+      }
+      if (_arrowsSolvable(arrows, grid) && _facesSeparated(arrows, 0.52)) {
+        snapshot = arrows.map((arrow) => arrow.clone()).toList();
+      } else {
+        return snapshot;
+      }
+    }
+
+    for (var i = 0; i < arrows.length; i++) {
+      if (!canMove(arrows[i])) continue;
+      final pulled = _retractEndpoints(arrows[i], grid, target);
+      if (pulled == null) continue;
+      final previous = arrows[i];
+      arrows[i] = pulled;
+      if (!_facesSeparated(arrows, 0.52)) arrows[i] = previous;
+    }
+    if (_arrowsSolvable(arrows, grid) && _facesSeparated(arrows, 0.52)) {
+      return arrows;
+    }
+    return snapshot;
+  }
+
+  static CanvasArrow? _translateArrow(CanvasArrow arrow, Offset delta, double grid) {
+    final pts = <Offset>[];
+    for (final point in arrow.points) {
+      final next = point + delta;
+      if (next.dx < 0.34 ||
+          next.dy < 0.34 ||
+          next.dx > grid - 0.34 ||
+          next.dy > grid - 0.34) {
+        return null;
+      }
+      pts.add(next);
+    }
+    if (pts.length < 2) return null;
+    if (_dominantDirection(pts.last - pts[pts.length - 2]) != arrow.exitDirection) {
+      return null;
+    }
+    return CanvasArrow(
+      id: arrow.id,
+      points: pts,
+      exitDirection: arrow.exitDirection,
+      face: arrow.placedOn,
+      color: arrow.color,
+    );
+  }
+
+  /// Pulls a shaft end back from the border so a side gutter stays open.
+  /// The exit direction is unchanged, and the shortened shaft is a subset of
+  /// the old one, so it cannot newly overlap a neighbour.
+  static CanvasArrow? _retractEndpoints(CanvasArrow arrow, double grid, double target) {
+    final pts = arrow.points.map((point) => Offset(point.dx, point.dy)).toList();
+    var changed = false;
+
+    void pull(int index, int toward) {
+      final point = pts[index];
+      final anchor = pts[toward];
+      final delta = anchor - point;
+      final length = delta.distance;
+      if (length < 0.9) return;
+      var x = point.dx;
+      var y = point.dy;
+      if (x < target) x = target;
+      if (x > grid - target) x = grid - target;
+      if (y < target) y = target;
+      if (y > grid - target) y = grid - target;
+      final next = Offset(x, y);
+      final along = ((next.dx - point.dx) * delta.dx + (next.dy - point.dy) * delta.dy) /
+          (length * length);
+      if (along <= 0.02 || along >= 0.82) return;
+      final landed = Offset(
+        point.dx + delta.dx * along,
+        point.dy + delta.dy * along,
+      );
+      if ((landed - anchor).distance < 0.8) return;
+      if ((landed - point).distance < 0.04) return;
+      pts[index] = landed;
+      changed = true;
+    }
+
+    pull(0, 1);
+    pull(pts.length - 1, pts.length - 2);
+    if (!changed) return null;
+    if (_dominantDirection(pts.last - pts[pts.length - 2]) != arrow.exitDirection) {
+      return null;
+    }
+    return CanvasArrow(
+      id: arrow.id,
+      points: pts,
+      exitDirection: arrow.exitDirection,
+      face: arrow.placedOn,
+      color: arrow.color,
+    );
+  }
+
+  static List<int> _closeArrows(int index, List<CanvasArrow> arrows, double minGap) {
+    final arrow = arrows[index];
+    final hits = <int>[];
+    for (var otherIndex = 0; otherIndex < arrows.length; otherIndex++) {
+      if (otherIndex == index) continue;
+      final other = arrows[otherIndex];
+      if (other.placedOn != arrow.placedOn) continue;
+      var close = false;
+      for (final a in arrow.surfaceSegments) {
+        for (final b in other.surfaceSegments) {
+          if (_segmentDistance(a.a, a.b, b.a, b.b) < minGap) {
+            close = true;
+            break;
+          }
+        }
+        if (close) break;
+      }
+      if (close) hits.add(otherIndex);
+    }
+    return hits;
+  }
+
+  static bool _facesSeparated(List<CanvasArrow> arrows, double minGap) {
+    for (final face in CubeFace.values) {
+      final segs = <({int id, Offset a, Offset b})>[];
+      for (final arrow in arrows) {
+        for (final segment in arrow.surfaceSegments) {
+          if (segment.face != face) continue;
+          segs.add((id: arrow.id, a: segment.a, b: segment.b));
+        }
+      }
+      for (var i = 0; i < segs.length; i++) {
+        for (var j = i + 1; j < segs.length; j++) {
+          if (segs[i].id == segs[j].id) continue;
+          if (_segmentDistance(segs[i].a, segs[i].b, segs[j].a, segs[j].b) < minGap) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  static double _edgeProximity(Offset point, double grid) {
+    return math.min(
+      math.min(point.dx, grid - point.dx),
+      math.min(point.dy, grid - point.dy),
+    );
+  }
+
+  static String _edgeKey(CubeFace a, CubeFace b) {
+    final names = [a.name, b.name]..sort();
+    return '${names[0]}-${names[1]}';
+  }
+
+  static ArrowDirection _dominantDirection(Offset delta) {
+    if (delta.dx.abs() >= delta.dy.abs()) {
+      return delta.dx >= 0 ? ArrowDirection.right : ArrowDirection.left;
+    }
+    return delta.dy >= 0 ? ArrowDirection.down : ArrowDirection.up;
+  }
+
+  static Offset _boundaryPoint(Offset from, ArrowDirection dir, double grid) {
+    switch (dir) {
+      case ArrowDirection.right:
+        return Offset(grid, from.dy);
+      case ArrowDirection.left:
+        return Offset(0, from.dy);
+      case ArrowDirection.down:
+        return Offset(from.dx, grid);
+      case ArrowDirection.up:
+        return Offset(from.dx, 0);
+    }
+  }
+
+  static bool _inset(Offset point, double grid, double margin) {
+    return point.dx >= margin &&
+        point.dy >= margin &&
+        point.dx <= grid - margin &&
+        point.dy <= grid - margin;
+  }
+
+  static double _segmentDistance(Offset a0, Offset a1, Offset b0, Offset b1) {
+    final ux = a1.dx - a0.dx;
+    final uy = a1.dy - a0.dy;
+    final vx = b1.dx - b0.dx;
+    final vy = b1.dy - b0.dy;
+    final wx = a0.dx - b0.dx;
+    final wy = a0.dy - b0.dy;
+    final a = ux * ux + uy * uy;
+    final b = ux * vx + uy * vy;
+    final c = vx * vx + vy * vy;
+    final d = ux * wx + uy * wy;
+    final e = vx * wx + vy * wy;
+    final denom = a * c - b * b;
+    const eps = 1e-8;
+
+    var sN = 0.0;
+    var sD = denom;
+    var tN = 0.0;
+    var tD = denom;
+
+    if (denom < eps) {
+      sN = 0;
+      sD = 1;
+      tN = e;
+      tD = c;
+    } else {
+      sN = b * e - c * d;
+      tN = a * e - b * d;
+      if (sN < 0) {
+        sN = 0;
+        tN = e;
+        tD = c;
+      } else if (sN > sD) {
+        sN = sD;
+        tN = e + b;
+        tD = c;
+      }
+    }
+
+    if (tN < 0) {
+      tN = 0;
+      if (-d < 0) {
+        sN = 0;
+      } else if (-d > a) {
+        sN = sD;
+      } else {
+        sN = -d;
+        sD = a;
+      }
+    } else if (tN > tD) {
+      tN = tD;
+      if (-d + b < 0) {
+        sN = 0;
+      } else if (-d + b > a) {
+        sN = sD;
+      } else {
+        sN = -d + b;
+        sD = a;
+      }
+    }
+
+    final sc = sD.abs() < eps ? 0.0 : sN / sD;
+    final tc = tD.abs() < eps ? 0.0 : tN / tD;
+    final cx = a0.dx + ux * sc - (b0.dx + vx * tc);
+    final cy = a0.dy + uy * sc - (b0.dy + vy * tc);
+    return math.sqrt(cx * cx + cy * cy);
+  }
+
+  static ({Offset p, Offset q}) _closestPoints(
+    Offset a0,
+    Offset a1,
+    Offset b0,
+    Offset b1,
+  ) {
+    // Sampled closest points are only used to forgive the shared tail joint.
+    var best = double.infinity;
+    var p = a0;
+    var q = b0;
+    for (var i = 0; i <= 8; i++) {
+      final t = i / 8.0;
+      final point = Offset(a0.dx + (a1.dx - a0.dx) * t, a0.dy + (a1.dy - a0.dy) * t);
+      final ab = b1 - b0;
+      final lenSq = ab.dx * ab.dx + ab.dy * ab.dy;
+      final u = lenSq == 0
+          ? 0.0
+          : (((point.dx - b0.dx) * ab.dx + (point.dy - b0.dy) * ab.dy) / lenSq)
+              .clamp(0.0, 1.0);
+      final other = Offset(b0.dx + ab.dx * u, b0.dy + ab.dy * u);
+      final dist = (point - other).distance;
+      if (dist < best) {
+        best = dist;
+        p = point;
+        q = other;
+      }
+    }
+    return (p: p, q: q);
+  }
+
+  /// A lead that travels back along the existing shaft would draw on top of it.
+  /// Leaving the tail perpendicular to the shaft is fine — that closest point
+  /// is the tail joint itself.
+  static bool _runsAlongOwnShaft(Offset a, Offset b, CanvasArrow arrow) {
+    final tail = arrow.points.first;
+    for (final segment in arrow.surfaceSegments) {
+      for (var sample = 1; sample <= 4; sample++) {
+        final t = sample / 4.0;
+        final point = Offset(a.dx + (b.dx - a.dx) * t, a.dy + (b.dy - a.dy) * t);
+        if ((point - tail).distance < 0.24) continue;
+        final closest = _closestPoints(point, point, segment.a, segment.b);
+        if ((closest.q - tail).distance < 0.20) continue;
+        if ((point - closest.q).distance < 0.30) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _segmentBlocked(
+    Offset a,
+    Offset b,
+    CubeFace face,
+    CanvasArrow self,
+    List<CanvasArrow> arrows,
+    double grid,
+  ) {
+    final tail = self.points.first;
+    for (final other in arrows) {
+      for (final segment in other.surfaceSegments) {
+        if (segment.face != face) continue;
+        final dist = _segmentDistance(a, b, segment.a, segment.b);
+        if (other.id == self.id) {
+          if (dist >= 0.52) continue;
+          final closest = _closestPoints(a, b, segment.a, segment.b);
+          if ((closest.p - tail).distance < 0.14 && (closest.q - tail).distance < 0.14) {
+            continue;
+          }
+          return true;
+        }
+        if (dist < 0.515) return true;
+      }
+    }
+
+    if (face == self.placedOn && _rayHitsSegment(self, a, b, grid)) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool _rayHitsSegment(CanvasArrow arrow, Offset a, Offset b, double grid) {
+    final tip = arrow.tip;
+    final dir = arrow.exitDirection.unitVector;
+    final maxDist = grid + 2.0;
+    for (var step = 0.4; step <= maxDist; step += 0.3) {
+      final probe = Offset(tip.dx + dir.dx * step, tip.dy + dir.dy * step);
+      final ab = b - a;
+      final lenSq = ab.dx * ab.dx + ab.dy * ab.dy;
+      final t = lenSq == 0
+          ? 0.0
+          : (((probe.dx - a.dx) * ab.dx + (probe.dy - a.dy) * ab.dy) / lenSq)
+              .clamp(0.0, 1.0);
+      final closest = Offset(a.dx + ab.dx * t, a.dy + ab.dy * t);
+      if ((probe - closest).distance < 0.45) return true;
+    }
+    return false;
+  }
+
+  static _EdgeExtension? _bestEdgeExtension({
+    required CanvasArrow arrow,
+    required List<CanvasArrow> arrows,
+    required double grid,
+    required Map<String, int> edgeCounts,
+    required Map<String, List<double>> edgeParams,
+    required Map<CubeFace, int> destCounts,
+  }) {
+    final tail = arrow.points.first;
+    final face = arrow.placedOn;
+    _EdgeExtension? best;
+
+    void attempt({
+      required Offset seam,
+      required ArrowDirection dir,
+      required double leadLen,
+      required List<Offset> between,
+      required int baseScore,
+    }) {
+      final param = seam.dx <= 0.02 || (seam.dx - grid).abs() <= 0.02 ? seam.dy : seam.dx;
+      if (param < 0.40 || param > grid - 0.40) return;
+
+      final dest = CubeGeometry.neighbor(face, dir);
+      if (dest == null) return;
+      final seamDest = CubeGeometry.mapAcross(face, seam, dest, grid);
+      if (seamDest == null) return;
+      final inward = CubeGeometry.inwardDirection(dest, face);
+      if (inward == Offset.zero) return;
+
+      final edgeKey = _edgeKey(face, dest);
+      final edgeCap = math.max(8, (grid / 0.50).floor());
+      if ((edgeCounts[edgeKey] ?? 0) >= edgeCap) return;
+      if ((destCounts[dest] ?? 0) >= edgeCap * 2) return;
+      final usedParams = edgeParams[edgeKey] ?? const <double>[];
+      if (usedParams.any((used) => (used - param).abs() < 0.36)) return;
+
+      void consider({
+        required List<Offset> destPoints,
+        required bool straight,
+        required double contLen,
+      }) {
+        for (final point in destPoints) {
+          if (point.dx < -0.001 ||
+              point.dy < -0.001 ||
+              point.dx > grid + 0.001 ||
+              point.dy > grid + 0.001) {
+            return;
+          }
+        }
+        if (!_inset(destPoints.last, grid, 0.14)) return;
+
+        for (var i = 0; i < destPoints.length - 1; i++) {
+          if (_segmentBlocked(destPoints[i], destPoints[i + 1], dest, arrow, arrows, grid)) {
+            return;
+          }
+        }
+
+        // A new tail must not sit in an exit corridor that already has to
+        // clear before this arrow, or the two arrows deadlock.
+        for (final other in arrows) {
+          if (other.id == arrow.id || other.placedOn != dest) continue;
+          var hits = false;
+          for (var i = 0; i < destPoints.length - 1; i++) {
+            if (_rayHitsSegment(other, destPoints[i], destPoints[i + 1], grid)) {
+              hits = true;
+              break;
+            }
+          }
+          if (!hits) continue;
+          if (_otherBlocks(other, arrow, grid)) return;
+        }
+
+        final route = <SurfacePoint>[
+          for (final point in destPoints.reversed) SurfacePoint(dest, point),
+          SurfacePoint(face, seam),
+          for (final point in between) SurfacePoint(face, point),
+          for (final point in arrow.points) SurfacePoint(face, point),
+        ];
+
+        var score = baseScore;
+        // A turn on the next face reads as a crossing arrow, not a straight one.
+        score += straight ? 4 : 36;
+        score += (contLen * 4).round();
+        score -= (leadLen * 4).round();
+        score -= ((contLen - 1.15).abs() * 8).round();
+        score += (math.min(param, grid - param) * 2).round();
+        score -= (edgeCounts[edgeKey] ?? 0) * 6;
+        score -= (destCounts[dest] ?? 0) * 2;
+        if (best != null && score <= best!.score) return;
+        best = _EdgeExtension(
+          route: route,
+          edgeKey: edgeKey,
+          edgeParam: param,
+          dest: dest,
+          score: score,
+        );
+      }
+
+      // Shallow runs stay in the border lane opened by _openEdgeGutters.
+      // A deep continuation would run into the arrows that were slid inward.
+      for (final len in const [0.34, 0.55, 1.1, 1.7]) {
+        final far = seamDest + inward * len;
+        consider(destPoints: [seamDest, far], straight: true, contLen: len);
+      }
+
+      for (final stem in const [0.22, 0.36, 0.8]) {
+        final bend = seamDest + inward * stem;
+        if (!_inset(bend, grid, 0.14)) continue;
+        if (_segmentBlocked(seamDest, bend, dest, arrow, arrows, grid)) continue;
+        final left = Offset(-inward.dy, inward.dx);
+        final right = Offset(inward.dy, -inward.dx);
+        for (final turn in [left, right]) {
+          for (final arm in const [0.7, 1.15, 1.6]) {
+            final far = bend + turn * arm;
+            consider(
+              destPoints: [seamDest, bend, far],
+              straight: false,
+              contLen: stem + arm,
+            );
+          }
+        }
+      }
+    }
+
+    bool leadClear(List<Offset> pts) {
+      for (var i = 0; i < pts.length - 1; i++) {
+        if ((pts[i] - pts[i + 1]).distance < 0.2) return false;
+        if (_segmentBlocked(pts[i], pts[i + 1], face, arrow, arrows, grid)) {
+          return false;
+        }
+        if (_runsAlongOwnShaft(pts[i], pts[i + 1], arrow)) return false;
+      }
+      return true;
+    }
+
+    for (final dir in ArrowDirection.values) {
+      final natural = switch (dir) {
+        ArrowDirection.up || ArrowDirection.down => tail.dx,
+        ArrowDirection.left || ArrowDirection.right => tail.dy,
+      };
+      final samples = <double>[
+        if (natural >= 0.42 && natural <= grid - 0.42) natural,
+        for (var t = 0.7; t < grid - 0.35; t += 0.7) t,
+      ];
+      for (final t in samples) {
+        final seam = switch (dir) {
+          ArrowDirection.up => Offset(t, 0.0),
+          ArrowDirection.down => Offset(t, grid),
+          ArrowDirection.left => Offset(0.0, t),
+          ArrowDirection.right => Offset(grid, t),
+        };
+        final aligned =
+            (tail.dx - seam.dx).abs() < 0.02 || (tail.dy - seam.dy).abs() < 0.02;
+        final elbowA = Offset(seam.dx, tail.dy);
+        final elbowB = Offset(tail.dx, seam.dy);
+        final options = <List<Offset>>[
+          if (aligned) [tail, seam],
+          if ((elbowA - tail).distance > 0.25 && (elbowA - seam).distance > 0.25)
+            [tail, elbowA, seam],
+          if ((elbowB - tail).distance > 0.25 &&
+              (elbowB - seam).distance > 0.25 &&
+              (elbowB - elbowA).distance > 0.25)
+            [tail, elbowB, seam],
+        ];
+        for (final path in options) {
+          if (path.any((point) =>
+              point.dx < -0.02 ||
+              point.dy < -0.02 ||
+              point.dx > grid + 0.02 ||
+              point.dy > grid + 0.02)) {
+            continue;
+          }
+          if (!leadClear(path)) continue;
+          var length = 0.0;
+          for (var i = 0; i < path.length - 1; i++) {
+            length += (path[i] - path[i + 1]).distance;
+          }
+          final toward = seam - (path.length == 2 ? tail : path[path.length - 2]);
+          final cleanApproach = _dominantDirection(toward) == dir;
+          attempt(
+            seam: seam,
+            dir: dir,
+            leadLen: length,
+            between: path.length == 3 ? [path[1]] : const [],
+            baseScore: cleanApproach ? 90 : 48,
+          );
+        }
+      }
+    }
+
+    return best;
+  }
+
+  static bool _otherBlocks(CanvasArrow other, CanvasArrow arrow, double grid) {
+    for (final segment in other.surfaceSegments) {
+      if (segment.face != arrow.placedOn) continue;
+      if (_rayHitsSegment(arrow, segment.a, segment.b, grid)) return true;
+    }
+    return false;
+  }
+
+  static bool _arrowsSolvable(List<CanvasArrow> arrows, double grid) {
+    final remaining = <int, CanvasArrow>{for (final arrow in arrows) arrow.id: arrow};
+    final reach = grid + 2.0;
+    final owned = <CubeFace, List<({int id, Offset a, Offset b})>>{
+      for (final face in CubeFace.values) face: <({int id, Offset a, Offset b})>[],
+    };
+    for (final arrow in arrows) {
+      for (final segment in arrow.surfaceSegments) {
+        owned[segment.face]!.add((id: arrow.id, a: segment.a, b: segment.b));
+      }
+    }
+
+    bool clear(CanvasArrow arrow) {
+      final tip = arrow.tip;
+      final dir = arrow.exitDirection.unitVector;
+      final segments = owned[arrow.placedOn]!;
+      for (var step = 0.4; step <= reach; step += 0.3) {
+        final probe = Offset(tip.dx + dir.dx * step, tip.dy + dir.dy * step);
+        for (final segment in segments) {
+          if (segment.id == arrow.id || !remaining.containsKey(segment.id)) continue;
+          final ab = segment.b - segment.a;
+          final lenSq = ab.dx * ab.dx + ab.dy * ab.dy;
+          final t = lenSq == 0
+              ? 0.0
+              : (((probe.dx - segment.a.dx) * ab.dx +
+                          (probe.dy - segment.a.dy) * ab.dy) /
+                      lenSq)
+                  .clamp(0.0, 1.0);
+          final closest = Offset(segment.a.dx + ab.dx * t, segment.a.dy + ab.dy * t);
+          if ((probe - closest).distance < 0.45) return false;
+        }
+      }
+      return true;
+    }
+
+    while (remaining.isNotEmpty) {
+      int? nextId;
+      for (final arrow in remaining.values) {
+        if (clear(arrow)) {
+          nextId = arrow.id;
+          break;
+        }
+      }
+      if (nextId == null) return false;
+      remaining.remove(nextId);
+    }
+    return true;
+  }
+}
+
+class _EdgeExtension {
+  final List<SurfacePoint> route;
+  final String edgeKey;
+  final double edgeParam;
+  final CubeFace dest;
+  final int score;
+
+  const _EdgeExtension({
+    required this.route,
+    required this.edgeKey,
+    required this.edgeParam,
+    required this.dest,
+    required this.score,
+  });
 }

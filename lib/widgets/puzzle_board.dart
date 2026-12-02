@@ -478,11 +478,13 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     _pitchVelocity = 0;
   }
 
-  /// Same corridor test as the flat board, limited to arrows on this face.
+  /// Corridor test along the head face. A blocking shaft can belong to an
+  /// arrow whose head is on this face or to a tail that crossed onto it.
   bool _isPathClear(CanvasArrow arrow) {
     final tip = arrow.tip;
     final dir = arrow.exitDirection.unitVector;
     final maxDist = math.max(widget.gridCols, widget.gridRows) + 2.0;
+    final face = arrow.placedOn;
 
     for (double step = 0.4; step <= maxDist; step += 0.3) {
       final probe = Offset(tip.dx + dir.dx * step, tip.dy + dir.dy * step);
@@ -490,15 +492,13 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       for (final other in widget.arrows) {
         if (other.id == arrow.id ||
             other.isExited ||
-            _exitingArrows.containsKey(other.id) ||
-            other.placedOn != arrow.placedOn) {
+            _exitingArrows.containsKey(other.id)) {
           continue;
         }
 
-        for (int i = 0; i < other.points.length - 1; i++) {
-          final pA = other.points[i];
-          final pB = other.points[i + 1];
-          if (_distanceToSegment(probe, pA, pB) < 0.45) {
+        for (final segment in other.surfaceSegments) {
+          if (segment.face != face) continue;
+          if (_distanceToSegment(probe, segment.a, segment.b) < 0.45) {
             return false;
           }
         }
@@ -587,16 +587,15 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       final depthBias = (1.15 - normal.z) * 18;
 
       for (final arrow in widget.arrows) {
-        if (arrow.isExited ||
-            _exitingArrows.containsKey(arrow.id) ||
-            arrow.placedOn != face) {
+        if (arrow.isExited || _exitingArrows.containsKey(arrow.id)) {
           continue;
         }
-        for (var i = 0; i < arrow.points.length - 1; i++) {
+        for (final segment in arrow.surfaceSegments) {
+          if (segment.face != face) continue;
           final dist = _distanceToSegment(
             tap,
-            screen.map(arrow.points[i]),
-            screen.map(arrow.points[i + 1]),
+            screen.map(segment.a),
+            screen.map(segment.b),
           );
           if (dist > slop) continue;
           final rank = dist + depthBias;
@@ -755,53 +754,14 @@ class _FaceFrame {
 
   const _FaceFrame(this.origin, this.axisU, this.axisV, this.normal);
 
-  static const double _s = 1;
-
   static _FaceFrame of(CubeFace face) {
-    switch (face) {
-      case CubeFace.front:
-        return const _FaceFrame(
-          _Vec3(-_s, _s, _s),
-          _Vec3(2 * _s, 0, 0),
-          _Vec3(0, -2 * _s, 0),
-          _Vec3(0, 0, 1),
-        );
-      case CubeFace.back:
-        return const _FaceFrame(
-          _Vec3(_s, _s, -_s),
-          _Vec3(-2 * _s, 0, 0),
-          _Vec3(0, -2 * _s, 0),
-          _Vec3(0, 0, -1),
-        );
-      case CubeFace.left:
-        return const _FaceFrame(
-          _Vec3(-_s, _s, -_s),
-          _Vec3(0, 0, 2 * _s),
-          _Vec3(0, -2 * _s, 0),
-          _Vec3(-1, 0, 0),
-        );
-      case CubeFace.right:
-        return const _FaceFrame(
-          _Vec3(_s, _s, _s),
-          _Vec3(0, 0, -2 * _s),
-          _Vec3(0, -2 * _s, 0),
-          _Vec3(1, 0, 0),
-        );
-      case CubeFace.top:
-        return const _FaceFrame(
-          _Vec3(-_s, _s, -_s),
-          _Vec3(2 * _s, 0, 0),
-          _Vec3(0, 0, 2 * _s),
-          _Vec3(0, 1, 0),
-        );
-      case CubeFace.bottom:
-        return const _FaceFrame(
-          _Vec3(-_s, -_s, _s),
-          _Vec3(2 * _s, 0, 0),
-          _Vec3(0, 0, -2 * _s),
-          _Vec3(0, -1, 0),
-        );
-    }
+    final frame = CubeGeometry.frame(face);
+    return _FaceFrame(
+      _Vec3(frame.origin.x, frame.origin.y, frame.origin.z),
+      _Vec3(frame.axisU.x, frame.axisU.y, frame.axisU.z),
+      _Vec3(frame.axisV.x, frame.axisV.y, frame.axisV.z),
+      _Vec3(frame.normal.x, frame.normal.y, frame.normal.z),
+    );
   }
 
   _Vec3 gridToWorld(Offset grid, int cols, int rows) {
@@ -1049,16 +1009,27 @@ class _ArrowCubePainter extends CustomPainter {
 
     CanvasArrow? pressedOnFace;
     for (final arrow in arrows) {
-      if (arrow.placedOn != face || arrow.isExited) continue;
+      if (arrow.isExited || !_arrowTouchesFace(arrow, face)) continue;
       if (arrow.id == pressedArrowId) {
         pressedOnFace = arrow;
         continue;
       }
-      _paintArrow(canvas, screen, arrow);
+      _paintArrow(canvas, size, face, screen, arrow);
     }
     if (pressedOnFace != null) {
-      _paintArrow(canvas, screen, pressedOnFace);
+      _paintArrow(canvas, size, face, screen, pressedOnFace);
     }
+  }
+
+  bool _arrowTouchesFace(CanvasArrow arrow, CubeFace face) {
+    for (final point in arrow.route) {
+      if (point.face == face) return true;
+    }
+    return false;
+  }
+
+  bool _faceVisible(CubeFace face) {
+    return orientation.rotate(_FaceFrame.of(face).normal).z > 0.015;
   }
 
   Color _baseColor(CubeFace face) {
@@ -1078,7 +1049,18 @@ class _ArrowCubePainter extends CustomPainter {
     }
   }
 
-  void _paintArrow(Canvas canvas, _FaceScreen screen, CanvasArrow arrow) {
+  void _paintArrow(
+    Canvas canvas,
+    Size size,
+    CubeFace face,
+    _FaceScreen screen,
+    CanvasArrow arrow,
+  ) {
+    if (arrow.crossesEdge) {
+      _paintWrappedArrow(canvas, size, face, arrow);
+      return;
+    }
+
     final isShaking = arrow.id == shakingArrowId;
     final isPressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
     final scaleFactor = isPressed ? pressScale : 1.0;
@@ -1212,6 +1194,276 @@ class _ArrowCubePainter extends CustomPainter {
     }
     path.close();
     canvas.drawPath(path, paint);
+  }
+
+  Offset _projectSurface(SurfacePoint point, Size size) {
+    final world = _FaceFrame.of(point.face).gridToWorld(
+      point.grid,
+      gridCols,
+      gridRows,
+    );
+    return _CubeMath.project(orientation.rotate(world), size, zoom: zoom);
+  }
+
+  void _fillScreen(Canvas canvas, List<Offset> pixels, Paint paint) {
+    if (pixels.length < 3) return;
+    final path = Path()..moveTo(pixels.first.dx, pixels.first.dy);
+    for (var i = 1; i < pixels.length; i++) {
+      path.lineTo(pixels[i].dx, pixels[i].dy);
+    }
+    path.close();
+    canvas.drawPath(path, paint);
+  }
+
+  /// Grows a folded arrow away from its edge seams so the joint stays shut.
+  List<SurfacePoint> _scaleAroundSeams(List<SurfacePoint> path, double scale) {
+    if (scale == 1.0 || path.length < 2) return path;
+    final seam = List<bool>.filled(path.length, false);
+    for (var i = 1; i < path.length; i++) {
+      if (path[i].face != path[i - 1].face) {
+        seam[i] = true;
+        seam[i - 1] = true;
+      }
+    }
+    final out = <SurfacePoint>[];
+    for (var i = 0; i < path.length; i++) {
+      if (seam[i]) {
+        out.add(path[i]);
+        continue;
+      }
+      Offset? pivot;
+      var best = 1 << 20;
+      for (var j = i - 1; j >= 0; j--) {
+        if (path[j].face != path[i].face) break;
+        if (seam[j]) {
+          pivot = path[j].grid;
+          best = i - j;
+          break;
+        }
+      }
+      for (var j = i + 1; j < path.length; j++) {
+        if (path[j].face != path[i].face) break;
+        if (seam[j] && (j - i) < best) {
+          pivot = path[j].grid;
+          best = j - i;
+        }
+        if (seam[j]) break;
+      }
+      if (pivot == null) {
+        out.add(path[i]);
+      } else {
+        out.add(SurfacePoint(path[i].face, pivot + (path[i].grid - pivot) * scale));
+      }
+    }
+    return out;
+  }
+
+  List<SurfacePoint> _posedSurfacePath(CanvasArrow arrow) {
+    final raw = arrow.exitDistance > 0
+        ? arrow.getSurfacePath(arrow.exitDistance)
+        : List<SurfacePoint>.from(arrow.route);
+    final pressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
+    if (!pressed) return raw;
+    return _scaleAroundSeams(raw, pressScale);
+  }
+
+  Offset _shakePixels(List<SurfacePoint> path, Size size) {
+    if (path.length < 2 || shakeOffset == 0) return Offset.zero;
+    final tip = path.last;
+    SurfacePoint? prev;
+    for (var i = path.length - 2; i >= 0; i--) {
+      final point = path[i];
+      if (point.face == tip.face && (point.grid - tip.grid).distance > 0.04) {
+        prev = point;
+        break;
+      }
+    }
+    prev ??= path[path.length - 2];
+    final delta = _projectSurface(tip, size) - _projectSurface(prev, size);
+    if (delta.distance < 0.001) return Offset.zero;
+    final dir = delta / delta.distance;
+    return Offset(-dir.dy, dir.dx) * shakeOffset * 0.35;
+  }
+
+  void _paintWrappedArrow(Canvas canvas, Size size, CubeFace face, CanvasArrow arrow) {
+    final path = _posedSurfacePath(arrow);
+    if (path.length < 2) return;
+
+    final isShaking = arrow.id == shakingArrowId;
+    final scaleFactor =
+        arrow.id == pressedArrowId && arrow.exitDistance == 0.0 ? pressScale : 1.0;
+    final shake = isShaking ? _shakePixels(path, size) : Offset.zero;
+    final arrowColor = isShaking ? const Color(0xFFFF3B30) : primaryOrange;
+    final fill = Paint()..color = arrowColor;
+    final half = 0.08 * scaleFactor;
+    final headLen = 0.34 * scaleFactor;
+    final headHalf = 0.17 * scaleFactor;
+
+    Offset projectGrid(CubeFace owner, Offset grid) {
+      return _projectSurface(SurfacePoint(owner, grid), size) + shake;
+    }
+
+    var index = 0;
+    while (index < path.length) {
+      if (path[index].face != face) {
+        index++;
+        continue;
+      }
+      final start = index;
+      while (index < path.length && path[index].face == face) {
+        index++;
+      }
+      final run = path.sublist(start, index);
+      if (run.length < 2) continue;
+
+      var dir = const Offset(1, 0);
+      var dirLen = 0.0;
+      for (var s = run.length - 1; s > 0; s--) {
+        final delta = run[s].grid - run[s - 1].grid;
+        dirLen = delta.distance;
+        if (dirLen > 0.001) {
+          dir = delta / dirLen;
+          break;
+        }
+      }
+      if (dirLen < 0.001) continue;
+
+      final isHead = run.last.face == path.last.face &&
+          (run.last.grid - path.last.grid).distance < 0.001;
+      final shaft = <Offset>[for (final point in run) point.grid];
+      if (isHead) {
+        shaft[shaft.length - 1] =
+            run.last.grid - dir * math.min(headLen, dirLen * scaleFactor * 0.75);
+      }
+
+      for (var s = 0; s < shaft.length - 1; s++) {
+        _fillProjectedQuad(canvas, face, shaft[s], shaft[s + 1], half, fill, projectGrid);
+        if (s < shaft.length - 2) {
+          _fillProjectedCorner(
+            canvas,
+            face,
+            shaft[s],
+            shaft[s + 1],
+            shaft[s + 2],
+            half,
+            fill,
+            projectGrid,
+          );
+        }
+      }
+
+      if (!isHead) continue;
+      final side = Offset(-dir.dy, dir.dx) * headHalf;
+      final headBase = shaft.last;
+      _fillScreen(canvas, [
+        projectGrid(face, run.last.grid),
+        projectGrid(face, headBase + side),
+        projectGrid(face, headBase - side),
+      ], fill);
+    }
+
+    _paintEdgeBridges(canvas, size, face, path, half, fill, shake);
+  }
+
+  void _fillProjectedQuad(
+    Canvas canvas,
+    CubeFace face,
+    Offset a,
+    Offset b,
+    double half,
+    Paint paint,
+    Offset Function(CubeFace face, Offset grid) projectGrid,
+  ) {
+    final delta = b - a;
+    final len = delta.distance;
+    if (len < 0.001) return;
+    final side = Offset(-delta.dy, delta.dx) / len * half;
+    _fillScreen(canvas, [
+      projectGrid(face, a + side),
+      projectGrid(face, b + side),
+      projectGrid(face, b - side),
+      projectGrid(face, a - side),
+    ], paint);
+  }
+
+  void _fillProjectedCorner(
+    Canvas canvas,
+    CubeFace face,
+    Offset prev,
+    Offset vertex,
+    Offset next,
+    double half,
+    Paint paint,
+    Offset Function(CubeFace face, Offset grid) projectGrid,
+  ) {
+    final inDelta = vertex - prev;
+    final outDelta = next - vertex;
+    final inLen = inDelta.distance;
+    final outLen = outDelta.distance;
+    if (inLen < 0.001 || outLen < 0.001) return;
+    final inDir = inDelta / inLen;
+    final outDir = outDelta / outLen;
+    _fillScreen(canvas, [
+      projectGrid(face, vertex - inDir * half - outDir * half),
+      projectGrid(face, vertex + inDir * half - outDir * half),
+      projectGrid(face, vertex + inDir * half + outDir * half),
+      projectGrid(face, vertex - inDir * half + outDir * half),
+    ], paint);
+  }
+
+  void _paintEdgeBridges(
+    Canvas canvas,
+    Size size,
+    CubeFace face,
+    List<SurfacePoint> path,
+    double half,
+    Paint paint,
+    Offset shake,
+  ) {
+    for (var i = 0; i < path.length - 1; i++) {
+      final seamA = path[i];
+      final seamB = path[i + 1];
+      if (seamA.face == seamB.face) continue;
+      if (seamA.face != face && seamB.face != face) continue;
+
+      final other = seamA.face == face ? seamB.face : seamA.face;
+      final otherVisible = _faceVisible(other);
+      if (otherVisible && _faceCenter(face).z + 0.0001 < _faceCenter(other).z) {
+        continue;
+      }
+
+      if (i == 0 || i + 1 >= path.length - 1) continue;
+      final before = path[i - 1];
+      final after = path[i + 2];
+      if (before.face != seamA.face || after.face != seamB.face) continue;
+
+      final into = seamA.grid - before.grid;
+      final out = after.grid - seamB.grid;
+      if (into.distance < 0.001 || out.distance < 0.001) continue;
+      final dirA = into / into.distance;
+      final dirB = out / out.distance;
+
+      Offset end(SurfacePoint seam, Offset dir, double sign) {
+        final side = Offset(-dir.dy, dir.dx) * half * sign;
+        return _projectSurface(
+              SurfacePoint(seam.face, seam.grid + side),
+              size,
+            ) +
+            shake;
+      }
+
+      final aL = end(seamA, dirA, 1);
+      final aR = end(seamA, dirA, -1);
+      final bL = end(seamB, dirB, 1);
+      final bR = end(seamB, dirB, -1);
+      final straight = (aL - bL).distance + (aR - bR).distance;
+      final flipped = (aL - bR).distance + (aR - bL).distance;
+      if (flipped < straight) {
+        _fillScreen(canvas, [aL, aR, bL, bR], paint);
+      } else {
+        _fillScreen(canvas, [aL, aR, bR, bL], paint);
+      }
+    }
   }
 
   @override
