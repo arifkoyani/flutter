@@ -36,6 +36,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   bool _isGameOver = false;
   bool _isVictory = false;
   bool _isAppPaused = false;
+  final Object _audioSessionToken = Object();
   late final GyroParallaxController _parallaxController;
   late final AnimationController _mistakeFlashController;
   late final Animation<double> _mistakeFlashAnimation;
@@ -69,6 +70,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
       ),
     ]).animate(_mistakeFlashController);
     _loadLevel(widget.levelId);
+    AudioService.instance.enterGameplay(_audioSessionToken);
     if (!LevelsData.isLoaded) {
       LevelsData.load().then((_) {
         if (mounted &&
@@ -87,6 +89,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AudioService.instance.exitGameplay(_audioSessionToken);
     _parallaxController.dispose();
     _mistakeFlashController.dispose();
     super.dispose();
@@ -232,8 +235,14 @@ class _GamePlayScreenState extends State<GamePlayScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          AudioService.instance.exitGameplay(_audioSessionToken);
+        }
+      },
+      child: Stack(
+        children: [
         const GameplayBackground(),
         Scaffold(
           backgroundColor: Colors.transparent,
@@ -264,12 +273,17 @@ class _GamePlayScreenState extends State<GamePlayScreen>
             ),
             tooltip: 'Settings',
             onPressed: () async {
+              final route = ModalRoute.of(context);
+              AudioService.instance.exitGameplay(_audioSessionToken);
               await Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (context) => const SettingScreen(),
                 ),
               );
+              if (mounted && (route?.isCurrent ?? true)) {
+                AudioService.instance.enterGameplay(_audioSessionToken);
+              }
             },
           ),
           const SizedBox(width: 4),
@@ -344,7 +358,8 @@ class _GamePlayScreenState extends State<GamePlayScreen>
             ),
           ),
         ),
-      ],
+        ],
+      ),
     );
   }
 

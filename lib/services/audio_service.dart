@@ -24,10 +24,14 @@ class AudioService {
   bool _isMusicOn = false;
   bool _isSoundOn = true;
   bool _pausedByLifecycle = false;
+  final Set<Object> _activeGameplayTokens = {};
 
   bool get isMusicPlaying => _isMusicPlaying;
   bool get isMusicOn => _isMusicOn;
   bool get isSoundOn => _isSoundOn;
+  bool get isGameplayActive => _activeGameplayTokens.isNotEmpty;
+  bool get shouldPlayBackgroundMusic =>
+      _isMusicOn && isGameplayActive && !_pausedByLifecycle;
 
   /// Universal non-exclusive AudioContext for both background music and sound effects.
   /// Using AndroidAudioFocus.none guarantees that neither the background music nor
@@ -79,13 +83,11 @@ class AudioService {
 
       // Auto-resume safeguard: if OS ever interrupts background music while it should be on, resume it immediately
       _musicPlayer.onPlayerStateChanged.listen((state) {
-        if (_isMusicOn &&
-            !_pausedByLifecycle &&
+        if (shouldPlayBackgroundMusic &&
             state != PlayerState.playing &&
             state != PlayerState.completed) {
           Future.microtask(() {
-            if (_isMusicOn &&
-                !_pausedByLifecycle &&
+            if (shouldPlayBackgroundMusic &&
                 _musicPlayer.state != PlayerState.playing) {
               _musicPlayer.resume();
             }
@@ -112,18 +114,39 @@ class AudioService {
     }
   }
 
-  /// Turn background music on or off
-  Future<void> setMusicOn(bool enable) async {
-    _isMusicOn = enable;
-    if (enable) {
-      await playBackgroundMusic();
+  /// Register an active gameplay screen session and sync music playback.
+  Future<void> enterGameplay(Object token) async {
+    _activeGameplayTokens.add(token);
+    await _syncMusicState();
+  }
+
+  /// Unregister a gameplay screen session and mute music when outside gameplay.
+  Future<void> exitGameplay(Object token) async {
+    _activeGameplayTokens.remove(token);
+    await _syncMusicState();
+  }
+
+  Future<void> _syncMusicState() async {
+    if (shouldPlayBackgroundMusic) {
+      if (!_isMusicPlaying) {
+        await playBackgroundMusic();
+      }
     } else {
       await stopBackgroundMusic();
     }
   }
 
-  /// Play the background music on loop
+  /// Turn background music on or off
+  Future<void> setMusicOn(bool enable) async {
+    _isMusicOn = enable;
+    await _syncMusicState();
+  }
+
+  /// Play the background music on loop (only when inside gameplay and enabled)
   Future<void> playBackgroundMusic() async {
+    if (!shouldPlayBackgroundMusic) {
+      return;
+    }
     try {
       if (!_isInitialized) {
         await init();
@@ -179,7 +202,7 @@ class AudioService {
       case AppLifecycleState.resumed:
         if (!_pausedByLifecycle) return;
         _pausedByLifecycle = false;
-        if (_isMusicOn) {
+        if (shouldPlayBackgroundMusic) {
           try {
             await _musicPlayer.resume();
             _isMusicPlaying = true;

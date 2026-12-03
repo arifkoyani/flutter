@@ -8,7 +8,10 @@ import 'package:my_android_app/data/levels_data.dart';
 import 'package:my_android_app/main.dart';
 import 'package:my_android_app/models/puzzle_level.dart';
 import 'package:my_android_app/screens/adventure_map.dart';
+import 'package:my_android_app/screens/dash_board.dart';
 import 'package:my_android_app/screens/game_play_screen.dart';
+import 'package:my_android_app/services/audio_service.dart';
+import 'package:my_android_app/services/preferences_service.dart';
 import 'package:my_android_app/widgets/puzzle_board.dart';
 import 'package:my_android_app/screens/settings/setting.dart';
 import 'package:my_android_app/screens/settings/privacy_policy.dart';
@@ -100,7 +103,9 @@ void main() {
     expect(find.text('Privacy Policy'), findsOneWidget);
     expect(find.text('Terms of Service'), findsOneWidget);
 
-    // Tap Music toggle to test ON/OFF
+    // Tap Music toggle to test ON/OFF cleanly
+    await tester.tap(find.text('Music'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Music'));
     await tester.pumpAndSettle();
 
@@ -870,5 +875,90 @@ void main() {
 
     final puzzleBoard = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
     expect(puzzleBoard.parallax, tilt);
+  });
+
+  testWidgets(
+      'Background music plays only inside GamePlayScreen according to Music toggle and mutes outside it',
+      (WidgetTester tester) async {
+    await LevelsData.load();
+    addTearDown(() {
+      PreferencesService.instance.setMusicOn(false);
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DashboardScreen(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Outside GamePlayScreen (on Dashboard/AdventureMap), music must stay muted
+    expect(AudioService.instance.isGameplayActive, isFalse);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+
+    // Open Settings from Dashboard and toggle Music ON: still muted outside gameplay
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Music'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(PreferencesService.instance.isMusicOn, isTrue);
+    expect(AudioService.instance.isMusicOn, isTrue);
+    expect(AudioService.instance.isGameplayActive, isFalse);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+
+    // Return to Dashboard/AdventureMap: still muted
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+
+    // Enter GamePlayScreen: music becomes active since toggle is ON
+    await tester.tap(find.text('PLAY • STAGE 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(GamePlayScreen), findsOneWidget);
+    expect(AudioService.instance.isGameplayActive, isTrue);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isTrue);
+
+    // Open Settings from GamePlayScreen: muted while outside GamePlayScreen
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(SettingScreen), findsOneWidget);
+    expect(AudioService.instance.isGameplayActive, isFalse);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+
+    // Toggle Music OFF in Settings and return to GamePlayScreen: stays muted
+    await tester.tap(find.text('Music'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(AudioService.instance.isGameplayActive, isTrue);
+    expect(AudioService.instance.isMusicOn, isFalse);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+
+    // Toggle Music back ON in Settings and return to GamePlayScreen: resumes playback
+    await tester.tap(find.byIcon(Icons.settings_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Music'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(AudioService.instance.isGameplayActive, isTrue);
+    expect(AudioService.instance.isMusicOn, isTrue);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isTrue);
+
+    // Leave GamePlayScreen back to AdventureMap/Dashboard: immediately muted again
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(AdventureMapScreen), findsOneWidget);
+    expect(AudioService.instance.isGameplayActive, isFalse);
+    expect(AudioService.instance.shouldPlayBackgroundMusic, isFalse);
+    expect(PreferencesService.instance.isMusicOn, isTrue);
   });
 }

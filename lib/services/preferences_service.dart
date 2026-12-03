@@ -30,9 +30,7 @@ class PreferencesService extends ChangeNotifier {
           _isVibrationOn = decoded['isVibrationOn'] as bool? ?? true;
           _isMusicOn = decoded['isMusicOn'] as bool? ?? false;
           AudioService.instance.setSoundOn(_isSoundOn);
-          if (_isMusicOn) {
-            await AudioService.instance.setMusicOn(true);
-          }
+          await AudioService.instance.setMusicOn(_isMusicOn);
           notifyListeners();
         }
       }
@@ -77,8 +75,8 @@ class PreferencesService extends ChangeNotifier {
 
   Future<void> setMusicOn(bool value) async {
     _isMusicOn = value;
-    await AudioService.instance.setMusicOn(value);
     notifyListeners();
+    await AudioService.instance.setMusicOn(value);
     await _saveToDisk();
   }
 }

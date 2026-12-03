@@ -1106,9 +1106,17 @@ class _ArrowCubePainter extends CustomPainter {
 
   /// Shaft and head thickness in grid units. A little under the previous
   /// 0.04 / 0.085 so the arrow stays narrow and still covers its center dots.
-  static const double _shaftHalf = 0.033;
-  static const double _headLen = 0.17;
-  static const double _headHalf = 0.070;
+  static const double _shaftHalf = 0.055;
+  static const double _headLen = 0.229;
+  static const double _headHalf = 0.132;
+
+  // Manual arrow border-radius controls (in grid units):
+  // - _headCornerRadius: smooth border radius on arrow head tip and wing corners
+  // - _cornerBendRadius: smooth corner radius on L / U / zig-zag corners
+  // - _tailCornerRadius: smooth border radius on the tail end (0.0 = flat, _shaftHalf = full round)
+  static const double _headCornerRadius = 0.025;
+  static const double _cornerBendRadius = 0.04;
+  static const double _tailCornerRadius = 0.025;
 
   _ArrowCubePainter({
     required this.gridCols,
@@ -1373,7 +1381,7 @@ class _ArrowCubePainter extends CustomPainter {
       0.25 + 0.75 * shade,
     )!.withValues(alpha: 0.70);
     final paint = Paint()..color = dotColor;
-    final radius = spacing * 0.16;
+    final radius = spacing * 0.12;
 
     for (final point in points) {
       canvas.drawCircle(point, radius, paint);
@@ -1458,28 +1466,16 @@ class _ArrowCubePainter extends CustomPainter {
     final joined = _joinHead(points, headLen);
 
     final fill = Paint()..color = arrowColor;
-    // Sharp flat-cut tail and crisp mitered corner joints keep every arrow a uniform width.
-    for (var i = 0; i < joined.shaft.length - 1; i++) {
-      _fillGridQuad(canvas, screen, joined.shaft[i], joined.shaft[i + 1], shaftHalf, fill);
-      if (i < joined.shaft.length - 2) {
-        _fillGridSharpCorner(
-          canvas,
-          screen,
-          joined.shaft[i],
-          joined.shaft[i + 1],
-          joined.shaft[i + 2],
-          shaftHalf,
-          fill,
-        );
-      }
-    }
-
-    final side = Offset(-joined.dir.dy, joined.dir.dx) * headHalf;
-    _fillGridPolygon(
+    _paintFaceArrowRibbon(
       canvas,
-      screen,
-      [joined.tip, joined.base + side, joined.base - side],
-      fill,
+      shaft: joined.shaft,
+      head: joined,
+      hasTailCap: true,
+      half: shaftHalf,
+      headHalf: headHalf,
+      scaleFactor: scaleFactor,
+      fill: fill,
+      mapPoint: screen.map,
     );
   }
 
@@ -1540,65 +1536,269 @@ class _ArrowCubePainter extends CustomPainter {
     return (shaft: shaft, tip: tip, base: base, dir: dir);
   }
 
-  void _fillGridSharpCorner(
-    Canvas canvas,
-    _FaceScreen screen,
-    Offset prev,
-    Offset vertex,
-    Offset next,
-    double half,
-    Paint paint,
-  ) {
-    final inDelta = vertex - prev;
-    final outDelta = next - vertex;
-    final inLen = inDelta.distance;
-    final outLen = outDelta.distance;
-    if (inLen < 0.001 || outLen < 0.001) return;
+  /// Renders a smooth, seam-free arrow shaft (with rounded zig-zag bends) and
+  /// rounded arrowhead on a single cube face using [mapPoint].
+  void _paintFaceArrowRibbon(
+    Canvas canvas, {
+    required List<Offset> shaft,
+    required ({List<Offset> shaft, Offset tip, Offset base, Offset dir})? head,
+    required bool hasTailCap,
+    required double half,
+    required double headHalf,
+    required double scaleFactor,
+    required Paint fill,
+    required Offset Function(Offset grid) mapPoint,
+  }) {
+    final bendRadius = _cornerBendRadius * scaleFactor;
+    final headRadius = _headCornerRadius * scaleFactor;
+    final tailRadius = hasTailCap ? _tailCornerRadius * scaleFactor : 0.0;
 
-    final inDir = inDelta / inLen;
-    final outDir = outDelta / outLen;
-    _fillGridPolygon(
-      canvas,
-      screen,
-      [
-        vertex - inDir * half - outDir * half,
-        vertex + inDir * half - outDir * half,
-        vertex + inDir * half + outDir * half,
-        vertex - inDir * half + outDir * half,
-      ],
-      paint,
+    final shaftPoly = _buildRoundedShaftGridPolygon(
+      shaft,
+      half: half,
+      bendRadius: bendRadius,
+      tailRadius: tailRadius,
+      headOverlap: head != null ? 0.012 * scaleFactor : 0.0,
     );
-  }
-
-  void _fillGridQuad(
-    Canvas canvas,
-    _FaceScreen screen,
-    Offset a,
-    Offset b,
-    double half,
-    Paint paint,
-  ) {
-    final delta = b - a;
-    final len = delta.distance;
-    if (len < 0.001) return;
-    final side = Offset(-delta.dy, delta.dx) / len * half;
-    _fillGridPolygon(canvas, screen, [a + side, b + side, b - side, a - side], paint);
-  }
-
-  void _fillGridPolygon(
-    Canvas canvas,
-    _FaceScreen screen,
-    List<Offset> gridPoints,
-    Paint paint,
-  ) {
-    if (gridPoints.length < 3) return;
-    final path = Path()..moveTo(screen.map(gridPoints.first).dx, screen.map(gridPoints.first).dy);
-    for (var i = 1; i < gridPoints.length; i++) {
-      final pixel = screen.map(gridPoints[i]);
-      path.lineTo(pixel.dx, pixel.dy);
+    if (shaftPoly.length >= 3) {
+      _fillScreen(
+        canvas,
+        [for (final pt in shaftPoly) mapPoint(pt)],
+        fill,
+      );
     }
-    path.close();
-    canvas.drawPath(path, paint);
+
+    if (head != null) {
+      final headPoly = _buildRoundedHeadGridPolygon(
+        tip: head.tip,
+        base: head.base,
+        dir: head.dir,
+        headHalf: headHalf,
+        cornerRadius: headRadius,
+      );
+      _fillScreen(
+        canvas,
+        [for (final pt in headPoly) mapPoint(pt)],
+        fill,
+      );
+    }
+  }
+
+  double _shortestAngleDelta(double from, double to) {
+    var d = to - from;
+    while (d > math.pi) {
+      d -= 2 * math.pi;
+    }
+    while (d < -math.pi) {
+      d += 2 * math.pi;
+    }
+    return d;
+  }
+
+  /// Builds a unified outer contour for a polyline shaft with smooth circular
+  /// border-radius arcs at every interior turn (L, U, or zig-zag bend) and tail.
+  List<Offset> _buildRoundedShaftGridPolygon(
+    List<Offset> points, {
+    required double half,
+    required double bendRadius,
+    double tailRadius = 0.0,
+    double headOverlap = 0.0,
+  }) {
+    final pts = <Offset>[];
+    for (final pt in points) {
+      if (pts.isEmpty || (pt - pts.last).distance > 0.0008) {
+        pts.add(pt);
+      }
+    }
+    if (pts.length < 2) return const [];
+
+    if (headOverlap > 0.0) {
+      final lastDelta = pts.last - pts[pts.length - 2];
+      final lastLen = lastDelta.distance;
+      if (lastLen > 0.0008) {
+        pts[pts.length - 1] = pts.last + (lastDelta / lastLen) * headOverlap;
+      }
+    }
+
+    final segCount = pts.length - 1;
+    final segLen = List<double>.filled(segCount, 0.0);
+    final segDir = List<Offset>.filled(segCount, Offset.zero);
+    final segNormal = List<Offset>.filled(segCount, Offset.zero);
+    for (var s = 0; s < segCount; s++) {
+      final delta = pts[s + 1] - pts[s];
+      final len = delta.distance;
+      final dir = delta / len;
+      segLen[s] = len;
+      segDir[s] = dir;
+      segNormal[s] = Offset(-dir.dy, dir.dx);
+    }
+
+    final trim = List<double>.filled(pts.length, 0.0);
+    if (bendRadius > half) {
+      for (var k = 1; k < pts.length - 1; k++) {
+        final inDir = segDir[k - 1];
+        final outDir = segDir[k];
+        final dot = inDir.dx * outDir.dx + inDir.dy * outDir.dy;
+        final cross = inDir.dx * outDir.dy - inDir.dy * outDir.dx;
+        if (dot > 0.99 || cross.abs() < 0.05) continue;
+
+        final inFrac = k == 1 ? 0.85 : 0.48;
+        final outFrac = k == pts.length - 2 ? 0.85 : 0.48;
+        final inAvail = segLen[k - 1] * inFrac;
+        final outAvail = segLen[k] * outFrac;
+        final r = math.min(bendRadius, math.min(inAvail, outAvail));
+        if (r > half) {
+          trim[k] = r;
+        }
+      }
+    }
+
+    final maxTailR = math.min(half, (segLen.first - trim[1]) * 0.5);
+    final tailR =
+        tailRadius > 0.0 ? math.min(tailRadius, math.max(0.0, maxTailR)) : 0.0;
+
+    const arcSteps = 8;
+    final leftSide = <Offset>[];
+    final rightSide = <Offset>[];
+
+    if (tailR > 0.0005) {
+      final dir = segDir.first;
+      final n = segNormal.first;
+      final capBase = pts.first + dir * tailR;
+      final cRight = capBase - n * (half - tailR);
+      final cLeft = capBase + n * (half - tailR);
+      final rightStartAngle = math.atan2(-n.dy, -n.dx);
+      final tipAngle = math.atan2(-dir.dy, -dir.dx);
+      final leftEndAngle = math.atan2(n.dy, n.dx);
+
+      const tailArcSteps = 4;
+      final dRight = _shortestAngleDelta(rightStartAngle, tipAngle);
+      for (var step = 0; step <= tailArcSteps; step++) {
+        final a = rightStartAngle + dRight * (step / tailArcSteps);
+        leftSide.add(cRight + Offset(math.cos(a), math.sin(a)) * tailR);
+      }
+      final dLeft = _shortestAngleDelta(tipAngle, leftEndAngle);
+      for (var step = 0; step <= tailArcSteps; step++) {
+        final a = tipAngle + dLeft * (step / tailArcSteps);
+        leftSide.add(cLeft + Offset(math.cos(a), math.sin(a)) * tailR);
+      }
+      rightSide.add(capBase - n * half);
+    } else {
+      leftSide.add(pts.first + segNormal.first * half);
+      rightSide.add(pts.first - segNormal.first * half);
+    }
+
+    for (var k = 1; k < pts.length - 1; k++) {
+      final vertex = pts[k];
+      final inDir = segDir[k - 1];
+      final outDir = segDir[k];
+      final inN = segNormal[k - 1];
+      final outN = segNormal[k];
+      final r = trim[k];
+
+      if (r > half) {
+        final cross = inDir.dx * outDir.dy - inDir.dy * outDir.dx;
+        final turnSign = cross >= 0 ? 1.0 : -1.0;
+        final inToTurn = inN * turnSign;
+        final outToTurn = outN * turnSign;
+        final center = vertex - inDir * r + inToTurn * r;
+        final v0 = -inToTurn;
+        final v1 = -outToTurn;
+        final angle0 = math.atan2(v0.dy, v0.dx);
+        final dAngle = _shortestAngleDelta(angle0, math.atan2(v1.dy, v1.dx));
+        final leftR = turnSign > 0 ? (r - half) : (r + half);
+        final rightR = turnSign > 0 ? (r + half) : (r - half);
+
+        for (var step = 0; step <= arcSteps; step++) {
+          final a = angle0 + dAngle * (step / arcSteps);
+          final radial = Offset(math.cos(a), math.sin(a));
+          leftSide.add(center + radial * leftR);
+          rightSide.add(center + radial * rightR);
+        }
+      } else {
+        final dot = inDir.dx * outDir.dx + inDir.dy * outDir.dy;
+        final cross = inDir.dx * outDir.dy - inDir.dy * outDir.dx;
+        final denom = 1.0 + dot;
+        if (bendRadius > 0.0005 && cross.abs() >= 0.05 && denom > 0.2) {
+          // Width-preserving outer corner round (no centerline cutback/shrinkage).
+          final outerR = math.min(bendRadius, half);
+          final turnSign = cross >= 0 ? 1.0 : -1.0;
+          final inToTurn = inN * turnSign;
+          final outToTurn = outN * turnSign;
+          final innerCorner = vertex + (inToTurn + outToTurn) * (half / denom);
+          final outerCorner = vertex - (inToTurn + outToTurn) * (half / denom);
+          final filletCenter = outerCorner + (inToTurn + outToTurn) * (outerR / denom);
+          final v0 = -inToTurn;
+          final v1 = -outToTurn;
+          final angle0 = math.atan2(v0.dy, v0.dx);
+          final dAngle = _shortestAngleDelta(angle0, math.atan2(v1.dy, v1.dx));
+
+          if (turnSign > 0) {
+            leftSide.add(innerCorner);
+            for (var step = 0; step <= arcSteps; step++) {
+              final a = angle0 + dAngle * (step / arcSteps);
+              rightSide.add(filletCenter + Offset(math.cos(a), math.sin(a)) * outerR);
+            }
+          } else {
+            for (var step = 0; step <= arcSteps; step++) {
+              final a = angle0 + dAngle * (step / arcSteps);
+              leftSide.add(filletCenter + Offset(math.cos(a), math.sin(a)) * outerR);
+            }
+            rightSide.add(innerCorner);
+          }
+        } else if (denom > 0.2) {
+          final miter = (inN + outN) * (half / denom);
+          leftSide.add(vertex + miter);
+          rightSide.add(vertex - miter);
+        } else {
+          leftSide.add(vertex + inN * half);
+          rightSide.add(vertex - inN * half);
+        }
+      }
+    }
+
+    leftSide.add(pts.last + segNormal.last * half);
+    rightSide.add(pts.last - segNormal.last * half);
+
+    return <Offset>[...leftSide, ...rightSide.reversed];
+  }
+
+  /// Builds a triangle arrowhead with rounded tip and wing corners in grid space.
+  List<Offset> _buildRoundedHeadGridPolygon({
+    required Offset tip,
+    required Offset base,
+    required Offset dir,
+    required double headHalf,
+    required double cornerRadius,
+  }) {
+    final side = Offset(-dir.dy, dir.dx) * headHalf;
+    final verts = <Offset>[tip, base + side, base - side];
+    if (cornerRadius <= 0.0001) return verts;
+
+    const curveSteps = 5;
+    final out = <Offset>[];
+    for (var i = 0; i < 3; i++) {
+      final prev = verts[(i + 2) % 3];
+      final curr = verts[i];
+      final next = verts[(i + 1) % 3];
+      final ePrev = prev - curr;
+      final eNext = next - curr;
+      final lenPrev = ePrev.distance;
+      final lenNext = eNext.distance;
+      if (lenPrev < 0.0005 || lenNext < 0.0005) {
+        out.add(curr);
+        continue;
+      }
+      final cut = math.min(cornerRadius, math.min(lenPrev, lenNext) * 0.30);
+      final pStart = curr + (ePrev / lenPrev) * cut;
+      final pEnd = curr + (eNext / lenNext) * cut;
+      for (var step = 0; step <= curveSteps; step++) {
+        final t = step / curveSteps;
+        final u = 1.0 - t;
+        out.add(pStart * (u * u) + curr * (2.0 * u * t) + pEnd * (t * t));
+      }
+    }
+    return out;
   }
 
   Offset _projectSurface(SurfacePoint point, Size size) {
@@ -1818,6 +2018,7 @@ class _ArrowCubePainter extends CustomPainter {
       final run = path.sublist(start, index);
       if (run.length < 2) continue;
 
+      final isTail = start == 0;
       final isHead = run.last.face == path.last.face &&
           (run.last.grid - path.last.grid).distance < 0.001;
       var grids = <Offset>[for (final point in run) point.grid];
@@ -1827,78 +2028,20 @@ class _ArrowCubePainter extends CustomPainter {
       final joined = isHead ? _joinHead(grids, headLen) : null;
       final shaft = joined?.shaft ?? grids;
 
-      for (var s = 0; s < shaft.length - 1; s++) {
-        _fillProjectedQuad(canvas, face, shaft[s], shaft[s + 1], half, fill, projectGrid);
-        if (s < shaft.length - 2) {
-          _fillProjectedCorner(
-            canvas,
-            face,
-            shaft[s],
-            shaft[s + 1],
-            shaft[s + 2],
-            half,
-            fill,
-            projectGrid,
-          );
-        }
-      }
-
-      if (joined == null) continue;
-      final side = Offset(-joined.dir.dy, joined.dir.dx) * headHalf;
-      _fillScreen(canvas, [
-        projectGrid(face, joined.tip),
-        projectGrid(face, joined.base + side),
-        projectGrid(face, joined.base - side),
-      ], fill);
+      _paintFaceArrowRibbon(
+        canvas,
+        shaft: shaft,
+        head: joined,
+        hasTailCap: isTail,
+        half: half,
+        headHalf: headHalf,
+        scaleFactor: scaleFactor,
+        fill: fill,
+        mapPoint: (grid) => projectGrid(face, grid),
+      );
     }
 
     _paintEdgeBridges(canvas, size, face, path, half, fill);
-  }
-
-  void _fillProjectedQuad(
-    Canvas canvas,
-    CubeFace face,
-    Offset a,
-    Offset b,
-    double half,
-    Paint paint,
-    Offset Function(CubeFace face, Offset grid) projectGrid,
-  ) {
-    final delta = b - a;
-    final len = delta.distance;
-    if (len < 0.001) return;
-    final side = Offset(-delta.dy, delta.dx) / len * half;
-    _fillScreen(canvas, [
-      projectGrid(face, a + side),
-      projectGrid(face, b + side),
-      projectGrid(face, b - side),
-      projectGrid(face, a - side),
-    ], paint);
-  }
-
-  void _fillProjectedCorner(
-    Canvas canvas,
-    CubeFace face,
-    Offset prev,
-    Offset vertex,
-    Offset next,
-    double half,
-    Paint paint,
-    Offset Function(CubeFace face, Offset grid) projectGrid,
-  ) {
-    final inDelta = vertex - prev;
-    final outDelta = next - vertex;
-    final inLen = inDelta.distance;
-    final outLen = outDelta.distance;
-    if (inLen < 0.001 || outLen < 0.001) return;
-    final inDir = inDelta / inLen;
-    final outDir = outDelta / outLen;
-    _fillScreen(canvas, [
-      projectGrid(face, vertex - inDir * half - outDir * half),
-      projectGrid(face, vertex + inDir * half - outDir * half),
-      projectGrid(face, vertex + inDir * half + outDir * half),
-      projectGrid(face, vertex - inDir * half + outDir * half),
-    ], paint);
   }
 
   void _paintEdgeBridges(
