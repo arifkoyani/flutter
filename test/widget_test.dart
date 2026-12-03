@@ -63,7 +63,7 @@ void main() {
     expect(find.text('Stage 1: First Steps'), findsOneWidget);
     expect(find.byKey(const ValueKey('gameplay_background')), findsOneWidget);
     expect(find.text('Tap to Rotate'), findsNothing);
-    expect(find.text('LIVES'), findsOneWidget);
+    expect(find.text('LIVES'), findsNothing);
     expect(find.byIcon(Icons.favorite_rounded), findsNWidgets(3));
     expect(find.textContaining('ARROWS LEFT'), findsNothing);
 
@@ -386,16 +386,19 @@ void main() {
     expect(find.text('Stage 1: First Steps'), findsOneWidget);
     expect(find.byKey(const ValueKey('gameplay_background')), findsOneWidget);
     expect(find.text('Tap to Rotate'), findsNothing);
-    expect(find.text('LIVES'), findsOneWidget);
+    expect(find.text('LIVES'), findsNothing);
+    expect(find.byKey(const ValueKey('lives_hud_counter')), findsOneWidget);
     expect(find.byKey(const ValueKey('level_countdown_timer')), findsNothing);
     expect(find.text('TIME'), findsNothing);
     expect(find.byKey(const ValueKey('remaining_arrows_counter')), findsOneWidget);
     expect(find.text('ARROWS'), findsOneWidget);
     expect(find.text('39'), findsOneWidget);
 
-    // Remaining arrows sits strictly below LIVES
-    final livesBottom = tester.getBottomLeft(find.text('LIVES')).dy;
-    final arrowsTop = tester.getTopLeft(find.byKey(const ValueKey('remaining_arrows_counter'))).dy;
+    // Remaining arrows sits strictly below the lives hearts counter
+    final livesBottom =
+        tester.getBottomLeft(find.byKey(const ValueKey('lives_hud_counter'))).dy;
+    final arrowsTop =
+        tester.getTopLeft(find.byKey(const ValueKey('remaining_arrows_counter'))).dy;
     expect(arrowsTop, greaterThan(livesBottom));
 
     // Tapping a clear arrow decrements remaining arrows from 39 to 38

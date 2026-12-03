@@ -60,9 +60,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     with TickerProviderStateMixin {
   static const double _restYaw = -0.72;
   static const double _restPitch = 0.50;
-  static const double _defaultZoomOffset = -0.35;
+  static const double _defaultZoomOffset = 0.014;
   static const double _minZoomOffset = -0.50;
-  static const double _maxZoomOffset = 1.0;
+  static const double _maxZoomOffset = 1.5;
   // 20% faster than the original 700ms exit duration (700 / 1.2 ≈ 583ms).
   static const double _exitDurationSeconds = 0.700 / 1.20;
 

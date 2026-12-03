@@ -366,6 +366,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   Widget _buildLivesHud() {
     return Center(
       child: Container(
+        key: const ValueKey('lives_hud_counter'),
         padding: const EdgeInsets.symmetric(
           horizontal: 18,
           vertical: 8,
@@ -387,46 +388,31 @@ class _GamePlayScreenState extends State<GamePlayScreen>
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              'LIVES',
-              style: TextStyle(
-                color: Color(0xFF8E8E93),
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.0,
+          children: List.generate(_level.maxMistakes, (index) {
+            final isAlive = index < (_level.maxMistakes - _mistakes);
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3.0),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                transitionBuilder: (child, animation) {
+                  return ScaleTransition(
+                    scale: animation,
+                    child: child,
+                  );
+                },
+                child: Icon(
+                  isAlive
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  key: ValueKey<bool>(isAlive),
+                  size: 24,
+                  color: isAlive
+                      ? const Color(0xFFFF3B30)
+                      : const Color(0xFFD1D5DB),
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: List.generate(_level.maxMistakes, (index) {
-                final isAlive = index < (_level.maxMistakes - _mistakes);
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3.0),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    transitionBuilder: (child, animation) {
-                      return ScaleTransition(
-                        scale: animation,
-                        child: child,
-                      );
-                    },
-                    child: Icon(
-                      isAlive
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      key: ValueKey<bool>(isAlive),
-                      size: 24,
-                      color: isAlive
-                          ? const Color(0xFFFF3B30)
-                          : const Color(0xFFD1D5DB),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ],
+            );
+          }),
         ),
       ),
     );
