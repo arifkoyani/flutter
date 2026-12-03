@@ -1041,12 +1041,13 @@ class _CubeMath {
   }
 }
 
-/// Lane lines the dot grid is drawn on. Arrow waypoints snap to these so a
-/// shaft and its corners sit on the dots.
+/// 13 evenly spaced lines across a face. The first and last sit half a step
+/// in from the edge, so the left, right, top, and bottom gaps match the gap
+/// between dots. Arrow waypoints snap to these lines.
 List<double> _dotLanes(int cells) {
-  final lanes = math.max(2, 1 + ((cells - 0.90) / 0.51).floor());
-  final spacing = (cells - 0.90) / (lanes - 1);
-  return List<double>.generate(lanes, (i) => 0.45 + i * spacing);
+  const count = 13;
+  final span = cells.toDouble();
+  return List<double>.generate(count, (i) => (i + 0.5) * span / count);
 }
 
 double _snapLane(double value, List<double> lanes, double limit) {
@@ -1379,8 +1380,6 @@ class _ArrowCubePainter extends CustomPainter {
     }
   }
 
-  /// Same lane coordinates the arrow generator uses, so each shaft is centered
-  /// on a dot line. Spacing stays constant across the face.
   List<double> _laneTicks(int cells) => _dotLanes(cells);
 
   bool _arrowTouchesFace(CanvasArrow arrow, CubeFace face) {
