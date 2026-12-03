@@ -790,10 +790,17 @@ class _PuzzleBoardState extends State<PuzzleBoard>
         }
         for (final segment in arrow.surfaceSegments) {
           if (segment.face != face) continue;
+          final settled = arrow.exitDistance == 0;
+          final a = settled
+              ? _snapToDots(segment.a, widget.gridCols, widget.gridRows)
+              : segment.a;
+          final b = settled
+              ? _snapToDots(segment.b, widget.gridCols, widget.gridRows)
+              : segment.b;
           final dist = _distanceToSegment(
             tap,
-            screen.map(segment.a),
-            screen.map(segment.b),
+            screen.map(a),
+            screen.map(b),
           );
           if (dist > slop) continue;
           final rank = dist + depthBias;
@@ -1034,6 +1041,50 @@ class _CubeMath {
   }
 }
 
+/// Lane lines the dot grid is drawn on. Arrow waypoints snap to these so a
+/// shaft and its corners sit on the dots.
+List<double> _dotLanes(int cells) {
+  final lanes = math.max(2, 1 + ((cells - 0.90) / 0.51).floor());
+  final spacing = (cells - 0.90) / (lanes - 1);
+  return List<double>.generate(lanes, (i) => 0.45 + i * spacing);
+}
+
+double _snapLane(double value, List<double> lanes, double limit) {
+  // Border points stay on the cube edge so a wrap still meets the next face.
+  if (value <= 0.12 || value >= limit - 0.12) return value;
+  var best = lanes.first;
+  var bestDist = (value - best).abs();
+  for (var i = 1; i < lanes.length; i++) {
+    final dist = (value - lanes[i]).abs();
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = lanes[i];
+    }
+  }
+  return best;
+}
+
+Offset _snapToDots(Offset point, int cols, int rows) {
+  return Offset(
+    _snapLane(point.dx, _dotLanes(cols), cols.toDouble()),
+    _snapLane(point.dy, _dotLanes(rows), rows.toDouble()),
+  );
+}
+
+List<Offset> _centerArrowOnDots(List<Offset> points, int cols, int rows) {
+  final snapped = <Offset>[
+    for (final point in points) _snapToDots(point, cols, rows),
+  ];
+  final cleaned = <Offset>[];
+  for (final point in snapped) {
+    if (cleaned.isEmpty || (point - cleaned.last).distance > 0.02) {
+      cleaned.add(point);
+    }
+  }
+  if (cleaned.length < 2) return points;
+  return cleaned;
+}
+
 class _ArrowCubePainter extends CustomPainter {
   final int gridCols;
   final int gridRows;
@@ -1051,6 +1102,12 @@ class _ArrowCubePainter extends CustomPainter {
 
   static const Color primaryOrange = Color(0xFFFF550D);
   static const _Vec3 _light = _Vec3(0.28, 0.86, 0.42);
+
+  /// Shaft and head thickness in grid units. A little under the previous
+  /// 0.04 / 0.085 so the arrow stays narrow and still covers its center dots.
+  static const double _shaftHalf = 0.033;
+  static const double _headLen = 0.17;
+  static const double _headHalf = 0.070;
 
   _ArrowCubePainter({
     required this.gridCols,
@@ -1221,6 +1278,11 @@ class _ArrowCubePainter extends CustomPainter {
     }
     canvas.drawPath(path, fillPaint);
 
+    canvas.save();
+    canvas.clipPath(path);
+    _paintDotGrid(canvas, size, frame, shade);
+    canvas.restore();
+
     final screen = _buildFaceScreen(
       frame: frame,
       size: size,
@@ -1281,6 +1343,46 @@ class _ArrowCubePainter extends CustomPainter {
     }
   }
 
+ 
+  void _paintDotGrid(Canvas canvas, Size size, _FaceFrame frame, double shade) {
+    Offset projectGrid(double gx, double gy) {
+      final world = frame.gridToWorld(Offset(gx, gy), gridCols, gridRows);
+      return _CubeMath.project(orientation.rotate(world), size, zoom: zoom);
+    }
+
+    final xs = _laneTicks(gridCols);
+    final ys = _laneTicks(gridRows);
+    final cols = xs.length;
+    final rows = ys.length;
+    final points = List<Offset>.generate(cols * rows, (index) {
+      return projectGrid(xs[index % cols], ys[index ~/ cols]);
+    });
+
+    final midCol = cols ~/ 2;
+    final midRow = rows ~/ 2;
+    final center = points[midRow * cols + midCol];
+    final stepU = (points[midRow * cols + midCol + 1] - center).distance;
+    final stepV = (points[(midRow + 1) * cols + midCol] - center).distance;
+    final spacing = math.min(stepU, stepV);
+    if (spacing < 0.8) return;
+
+    final dotColor = Color.lerp(
+      const Color(0xFF748392),
+      const Color(0xFFA9B8C8),
+      0.25 + 0.75 * shade,
+    )!.withValues(alpha: 0.70);
+    final paint = Paint()..color = dotColor;
+    final radius = spacing * 0.16;
+
+    for (final point in points) {
+      canvas.drawCircle(point, radius, paint);
+    }
+  }
+
+  /// Same lane coordinates the arrow generator uses, so each shaft is centered
+  /// on a dot line. Spacing stays constant across the face.
+  List<double> _laneTicks(int cells) => _dotLanes(cells);
+
   bool _arrowTouchesFace(CanvasArrow arrow, CubeFace face) {
     for (final point in arrow.route) {
       if (point.face == face) return true;
@@ -1332,6 +1434,9 @@ class _ArrowCubePainter extends CustomPainter {
     if (activeGrid.length < 2) return;
 
     var points = activeGrid;
+    if (arrow.exitDistance == 0 && !arrivalProgress.containsKey(arrow.id)) {
+      points = _centerArrowOnDots(points, gridCols, gridRows);
+    }
 
     if (scaleFactor != 1.0) {
       var minX = points.first.dx;
@@ -1348,9 +1453,9 @@ class _ArrowCubePainter extends CustomPainter {
       points = points.map((pt) => pivot + (pt - pivot) * scaleFactor).toList();
     }
 
-    final shaftHalf = 0.04 * scaleFactor;
-    final headLen = 0.17 * scaleFactor;
-    final headHalf = 0.085 * scaleFactor;
+    final shaftHalf = _shaftHalf * scaleFactor;
+    final headLen = _headLen * scaleFactor;
+    final headHalf = _headHalf * scaleFactor;
     final joined = _joinHead(points, headLen);
 
     final fill = Paint()..color = arrowColor;
@@ -1693,9 +1798,9 @@ class _ArrowCubePainter extends CustomPainter {
     final arrowColor =
         arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
     final fill = Paint()..color = arrowColor;
-        final half = 0.04 * scaleFactor;
-    final headLen = 0.17 * scaleFactor;
-    final headHalf = 0.085 * scaleFactor;
+    final half = _shaftHalf * scaleFactor;
+    final headLen = _headLen * scaleFactor;
+    final headHalf = _headHalf * scaleFactor;
 
     Offset projectGrid(CubeFace owner, Offset grid) {
       return _projectSurface(SurfacePoint(owner, grid), size);
@@ -1716,7 +1821,10 @@ class _ArrowCubePainter extends CustomPainter {
 
       final isHead = run.last.face == path.last.face &&
           (run.last.grid - path.last.grid).distance < 0.001;
-      final grids = <Offset>[for (final point in run) point.grid];
+      var grids = <Offset>[for (final point in run) point.grid];
+      if (arrow.exitDistance == 0 && !arrivalProgress.containsKey(arrow.id)) {
+        grids = _centerArrowOnDots(grids, gridCols, gridRows);
+      }
       final joined = isHead ? _joinHead(grids, headLen) : null;
       final shaft = joined?.shaft ?? grids;
 
