@@ -18,40 +18,234 @@ class LevelSummary {
   });
 }
 
+CubeFace? _parseCubeFace(String? name) {
+  if (name == null) return null;
+  for (final face in CubeFace.values) {
+    if (face.name == name) return face;
+  }
+  return null;
+}
+
+ArrowDirection? _parseArrowDirection(String? name) {
+  if (name == null) return null;
+  for (final dir in ArrowDirection.values) {
+    if (dir.name == name) return dir;
+  }
+  return null;
+}
+
+class _JsonDotNode {
+  final CubeFace face;
+  final int r;
+  final int c;
+
+  const _JsonDotNode({
+    required this.face,
+    required this.r,
+    required this.c,
+  });
+
+  static _JsonDotNode? fromDynamic(dynamic raw) {
+    if (raw is List && raw.length >= 3) {
+      final face = _parseCubeFace(raw[0]?.toString());
+      final r = (raw[1] as num?)?.toInt();
+      final c = (raw[2] as num?)?.toInt();
+      if (face == null || r == null || c == null) return null;
+      return _JsonDotNode(face: face, r: r, c: c);
+    }
+    if (raw is Map<String, dynamic>) {
+      final face = _parseCubeFace(raw['face'] as String?);
+      final r = (raw['r'] as num?)?.toInt();
+      final c = (raw['c'] as num?)?.toInt();
+      if (face == null || r == null || c == null) return null;
+      return _JsonDotNode(face: face, r: r, c: c);
+    }
+    return null;
+  }
+}
+
+class _JsonSideArrow {
+  final String rawId;
+  final String arrowType;
+  final bool isEdgeWrap;
+  final ArrowDirection escapeDirection;
+  final List<_JsonDotNode> path;
+
+  const _JsonSideArrow({
+    required this.rawId,
+    required this.arrowType,
+    required this.isEdgeWrap,
+    required this.escapeDirection,
+    required this.path,
+  });
+
+  static _JsonSideArrow? fromJson(
+    Map<String, dynamic> json, {
+    required bool forceEdgeWrap,
+  }) {
+    final escapeDir = _parseArrowDirection(json['escapeDirection'] as String?);
+    final rawPath = json['path'] as List<dynamic>? ?? const [];
+    final nodes = <_JsonDotNode>[];
+    for (final item in rawPath) {
+      final node = _JsonDotNode.fromDynamic(item);
+      if (node != null) nodes.add(node);
+    }
+    if (escapeDir == null || nodes.length < 2) return null;
+    final rawType = (json['arrowType'] ?? json['type']) as String? ??
+        (forceEdgeWrap ? 'edge_wrap' : 'internal');
+    return _JsonSideArrow(
+      rawId: json['id']?.toString() ?? '',
+      arrowType: rawType,
+      isEdgeWrap: forceEdgeWrap || rawType == 'edge_wrap',
+      escapeDirection: escapeDir,
+      path: nodes,
+    );
+  }
+}
+
+class _JsonSideConfig {
+  final int arrowCount;
+  final int targetInternalDots;
+  final int targetWrappingDots;
+  final Map<ArrowDirection, CubeFace> neighbors;
+  final List<_JsonSideArrow> internalArrows;
+  final List<_JsonSideArrow> edgeWrappingArrows;
+
+  const _JsonSideConfig({
+    required this.arrowCount,
+    required this.targetInternalDots,
+    required this.targetWrappingDots,
+    required this.neighbors,
+    required this.internalArrows,
+    required this.edgeWrappingArrows,
+  });
+
+  factory _JsonSideConfig.fromJson(Map<String, dynamic> json) {
+    final rawNeighbors = json['neighbors'] as Map<String, dynamic>? ?? const {};
+    final neighbors = <ArrowDirection, CubeFace>{};
+    for (final dir in ArrowDirection.values) {
+      final mapped = _parseCubeFace(rawNeighbors[dir.name] as String?);
+      if (mapped != null) neighbors[dir] = mapped;
+    }
+
+    final internalArrows = <_JsonSideArrow>[];
+    final edgeWrappingArrows = <_JsonSideArrow>[];
+
+    for (final item in (json['internalArrows'] as List<dynamic>? ?? const [])) {
+      if (item is Map<String, dynamic>) {
+        final parsed = _JsonSideArrow.fromJson(item, forceEdgeWrap: false);
+        if (parsed != null) internalArrows.add(parsed);
+      }
+    }
+    for (final item
+        in (json['edgeWrappingArrows'] as List<dynamic>? ?? const [])) {
+      if (item is Map<String, dynamic>) {
+        final parsed = _JsonSideArrow.fromJson(item, forceEdgeWrap: true);
+        if (parsed != null) edgeWrappingArrows.add(parsed);
+      }
+    }
+    for (final item in (json['arrows'] as List<dynamic>? ?? const [])) {
+      if (item is Map<String, dynamic>) {
+        final parsed = _JsonSideArrow.fromJson(item, forceEdgeWrap: false);
+        if (parsed != null) {
+          if (parsed.isEdgeWrap) {
+            edgeWrappingArrows.add(parsed);
+          } else {
+            internalArrows.add(parsed);
+          }
+        }
+      }
+    }
+
+    final quota = json['dotQuota'] as Map<String, dynamic>? ?? const {};
+    return _JsonSideConfig(
+      arrowCount: (json['arrowCount'] as num?)?.toInt() ?? 0,
+      targetInternalDots: (quota['internalDots'] as num?)?.toInt() ?? 118,
+      targetWrappingDots:
+          (quota['wrappingDotsOnThisFace'] as num?)?.toInt() ?? 34,
+      neighbors: neighbors,
+      internalArrows: internalArrows,
+      edgeWrappingArrows: edgeWrappingArrows,
+    );
+  }
+}
+
 class _JsonLevelConfig {
   final int id;
   final String levelName;
   final String subtitle;
   final int gridSize;
+  final int dotMatrixSize;
   final int maxMistakes;
   final Map<CubeFace, int> arrowsPerSide;
   final int totalArrows;
+  final Map<CubeFace, Map<ArrowDirection, CubeFace>> cubeTopology;
+  final Map<CubeFace, _JsonSideConfig> sides;
 
   const _JsonLevelConfig({
     required this.id,
     required this.levelName,
     required this.subtitle,
     required this.gridSize,
+    required this.dotMatrixSize,
     required this.maxMistakes,
     required this.arrowsPerSide,
     required this.totalArrows,
+    required this.cubeTopology,
+    required this.sides,
   });
 
+  CubeFace? neighborOf(CubeFace face, ArrowDirection dir) {
+    return cubeTopology[face]?[dir] ??
+        sides[face]?.neighbors[dir] ??
+        CubeGeometry.neighbor(face, dir);
+  }
+
   factory _JsonLevelConfig.fromJson(Map<String, dynamic> json) {
-    final rawSides = json['arrowsPerSide'] as Map<String, dynamic>? ?? const {};
-    final sides = <CubeFace, int>{
+    final rawCounts = json['arrowsPerSide'] as Map<String, dynamic>? ?? const {};
+    final counts = <CubeFace, int>{
       for (final face in CubeFace.values)
-        face: (rawSides[face.name] as num?)?.toInt() ?? 0,
+        face: (rawCounts[face.name] as num?)?.toInt() ?? 0,
     };
-    final sumSides = sides.values.fold<int>(0, (sum, count) => sum + count);
+
+    final rawTopology = json['cubeTopology'] as Map<String, dynamic>? ?? const {};
+    final topology = <CubeFace, Map<ArrowDirection, CubeFace>>{};
+    for (final face in CubeFace.values) {
+      final rawDirs = rawTopology[face.name] as Map<String, dynamic>?;
+      if (rawDirs == null) continue;
+      final dirMap = <ArrowDirection, CubeFace>{};
+      for (final dir in ArrowDirection.values) {
+        final target = _parseCubeFace(rawDirs[dir.name] as String?);
+        if (target != null) dirMap[dir] = target;
+      }
+      topology[face] = dirMap;
+    }
+
+    final rawSides = json['sides'] as Map<String, dynamic>? ?? const {};
+    final sides = <CubeFace, _JsonSideConfig>{};
+    for (final face in CubeFace.values) {
+      final rawSide = rawSides[face.name] as Map<String, dynamic>?;
+      if (rawSide != null) {
+        sides[face] = _JsonSideConfig.fromJson(rawSide);
+      }
+    }
+
+    final summaryMap = json['cubeDotSummary'] as Map<String, dynamic>?;
+    final estimatedTotal =
+        (summaryMap?['estimatedTotalCubeArrows'] as num?)?.toInt();
+    final sumSides = counts.values.fold<int>(0, (sum, count) => sum + count);
     return _JsonLevelConfig(
       id: (json['id'] as num).toInt(),
       levelName: json['levelName'] as String? ?? 'Stage ${json['id']}',
       subtitle: json['subtitle'] as String? ?? '',
       gridSize: (json['gridSize'] as num?)?.toInt() ?? 6,
+      dotMatrixSize: (json['dotMatrixSize'] as num?)?.toInt() ?? 13,
       maxMistakes: (json['maxMistakes'] as num?)?.toInt() ?? 3,
-      arrowsPerSide: sides,
-      totalArrows: (json['totalArrows'] as num?)?.toInt() ?? sumSides,
+      arrowsPerSide: counts,
+      totalArrows:
+          (json['totalArrows'] as num?)?.toInt() ?? estimatedTotal ?? sumSides,
+      cubeTopology: topology,
+      sides: sides,
     );
   }
 }
@@ -481,6 +675,22 @@ class LevelsData {
       orElse: () => levels.first,
     );
     final config = _jsonConfigs[id];
+    if (config != null && config.sides.isNotEmpty) {
+      final built = _buildDotMatrixLevelFromJson(base, config);
+      _levelCache[cacheKey] = built;
+      return PuzzleLevel(
+        id: built.id,
+        name: built.name,
+        subtitle: built.subtitle,
+        gridCols: built.gridCols,
+        gridRows: built.gridRows,
+        maxMistakes: built.maxMistakes,
+        walls: built.walls,
+        exits: built.exits,
+        arrows: built.arrows.map((a) => a.clone()).toList(),
+      );
+    }
+
     final gridSize = config?.gridSize ?? base.gridCols;
     final arrows = <CanvasArrow>[];
 
@@ -576,6 +786,643 @@ class LevelsData {
       walls: built.walls,
       exits: built.exits,
       arrows: built.arrows.map((a) => a.clone()).toList(),
+    );
+  }
+
+  /// Builds a dot-matrix level (Stages 1 & 2) from `levels.json`: parses
+  /// explicit `internalArrows` and `edgeWrappingArrows` (front has 27 internal
+  /// = 118 dots + 10 wraps = 34 dots), deterministically hydrates the other 5
+  /// faces with the same 70%/20%/10% quota on the 13x13 dot matrix, and
+  /// validates zero overlaps & solvability.
+  static PuzzleLevel _buildDotMatrixLevelFromJson(
+    PuzzleLevel base,
+    _JsonLevelConfig config,
+  ) {
+    final gridSize = config.gridSize;
+    final grid = gridSize.toDouble();
+    final dotSize = config.dotMatrixSize;
+    final dotCoords = List<double>.generate(
+      dotSize,
+      (i) => (i + 0.5) * grid / dotSize,
+    );
+
+    Offset dotToGrid(int r, int c) => Offset(dotCoords[c], dotCoords[r]);
+
+    int toDotIndex(double value) =>
+        (value * dotSize / grid - 0.5).round().clamp(0, dotSize - 1);
+
+    Offset seamPointOnEdge(ArrowDirection dir, Offset pt) {
+      switch (dir) {
+        case ArrowDirection.up:
+          return Offset(pt.dx, 0.0);
+        case ArrowDirection.down:
+          return Offset(pt.dx, grid);
+        case ArrowDirection.left:
+          return Offset(0.0, pt.dy);
+        case ArrowDirection.right:
+          return Offset(grid, pt.dy);
+      }
+    }
+
+    List<Offset> simplifyRun(List<Offset> raw) {
+      if (raw.length <= 2) return raw;
+      final out = <Offset>[raw.first];
+      for (int i = 1; i < raw.length - 1; i++) {
+        final a = out.last;
+        final b = raw[i];
+        final c = raw[i + 1];
+        final ab = b - a;
+        final bc = c - b;
+        final cross = (ab.dx * bc.dy - ab.dy * bc.dx).abs();
+        final dot = ab.dx * bc.dx + ab.dy * bc.dy;
+        if (cross < 0.001 && dot > 0) continue;
+        out.add(b);
+      }
+      if ((raw.last - out.last).distance > 0.0005 || out.length < 2) {
+        out.add(raw.last);
+      }
+      return out;
+    }
+
+    final occupied = <CubeFace, List<List<bool>>>{
+      for (final face in CubeFace.values)
+        face: List.generate(dotSize, (_) => List<bool>.filled(dotSize, false)),
+    };
+    final borderDotCounts = <CubeFace, int>{
+      for (final face in CubeFace.values) face: 0,
+    };
+    final internalDotCounts = <CubeFace, int>{
+      for (final face in CubeFace.values) face: 0,
+    };
+
+    final allRawArrows = <_JsonSideArrow>[];
+
+    CanvasArrow? toCanvasArrow(_JsonSideArrow rawArrow, int id) {
+      var nodes = List<_JsonDotNode>.from(rawArrow.path);
+      if (nodes.length < 2) return null;
+
+      // Ensure final segment direction matches declared `escapeDirection`.
+      final headNode = nodes.last;
+      final prevNode = nodes[nodes.length - 2];
+      if (headNode.face == prevNode.face) {
+        final dx = (headNode.c - prevNode.c).toDouble();
+        final dy = (headNode.r - prevNode.r).toDouble();
+        final dirVec = rawArrow.escapeDirection.unitVector;
+        if (dx * dirVec.dx + dy * dirVec.dy < -0.5) {
+          nodes = nodes.reversed.toList();
+        }
+      }
+
+      final fullRoute = <SurfacePoint>[];
+      for (int i = 0; i < nodes.length; i++) {
+        final curr = nodes[i];
+        final currGrid = dotToGrid(curr.r, curr.c);
+        fullRoute.add(SurfacePoint(curr.face, currGrid));
+        if (i + 1 < nodes.length && curr.face != nodes[i + 1].face) {
+          final next = nodes[i + 1];
+          ArrowDirection? edgeDir;
+          for (final candidate in ArrowDirection.values) {
+            if (config.neighborOf(curr.face, candidate) == next.face) {
+              edgeDir = candidate;
+              break;
+            }
+          }
+          if (edgeDir != null) {
+            final seamA = seamPointOnEdge(edgeDir, currGrid);
+            final seamB = CubeGeometry.mapAcross(
+              curr.face,
+              seamA,
+              next.face,
+              grid,
+            );
+            if (seamB != null) {
+              fullRoute.add(SurfacePoint(curr.face, seamA));
+              fullRoute.add(SurfacePoint(next.face, seamB));
+            }
+          }
+        }
+      }
+
+      final simplified = <SurfacePoint>[];
+      var idx = 0;
+      while (idx < fullRoute.length) {
+        final runFace = fullRoute[idx].face;
+        final runPts = <Offset>[];
+        while (idx < fullRoute.length && fullRoute[idx].face == runFace) {
+          runPts.add(fullRoute[idx].grid);
+          idx++;
+        }
+        for (final pt in simplifyRun(runPts)) {
+          simplified.add(SurfacePoint(runFace, pt));
+        }
+      }
+
+      final spansMultipleFaces =
+          simplified.map((p) => p.face).toSet().length > 1 ||
+              rawArrow.isEdgeWrap;
+      final headFace = simplified.last.face;
+      var headStart = simplified.length - 1;
+      while (headStart > 0 && simplified[headStart - 1].face == headFace) {
+        headStart--;
+      }
+      final headPoints = [
+        for (int i = headStart; i < simplified.length; i++) simplified[i].grid,
+      ];
+
+      return CanvasArrow(
+        id: id,
+        face: headFace,
+        points: headPoints,
+        surface: spansMultipleFaces && simplified.length >= 2
+            ? simplified
+            : null,
+        exitDirection: rawArrow.escapeDirection,
+      );
+    }
+
+    void markArrowNodes(_JsonSideArrow rawArrow) {
+      for (final node in rawArrow.path) {
+        if (node.c < 0 ||
+            node.c >= dotSize ||
+            node.r < 0 ||
+            node.r >= dotSize) {
+          continue;
+        }
+        if (!occupied[node.face]![node.c][node.r]) {
+          occupied[node.face]![node.c][node.r] = true;
+          if (rawArrow.isEdgeWrap) {
+            borderDotCounts[node.face] = borderDotCounts[node.face]! + 1;
+          } else {
+            internalDotCounts[node.face] = internalDotCounts[node.face]! + 1;
+          }
+        }
+      }
+    }
+
+    // 1. Collect explicit JSON arrows (all faces present in `sides`).
+    final frontInternalTemplates = <_JsonSideArrow>[];
+    for (final face in CubeFace.values) {
+      final sideCfg = config.sides[face];
+      if (sideCfg == null) continue;
+      for (final raw in sideCfg.internalArrows) {
+        allRawArrows.add(raw);
+        markArrowNodes(raw);
+        if (face == CubeFace.front) {
+          frontInternalTemplates.add(raw);
+        }
+      }
+      for (final raw in sideCfg.edgeWrappingArrows) {
+        allRawArrows.add(raw);
+        markArrowNodes(raw);
+      }
+    }
+
+    // 2. Hydrate internal arrows (27 arrows = 118 dots) onto empty faces
+    // using distinct symmetry transforms of front's validated 11x11 layout.
+    (int, int) transformCoord(CubeFace face, int r, int c) {
+      switch (face) {
+        case CubeFace.back:
+          return (dotSize - 1 - r, dotSize - 1 - c); // 180 deg
+        case CubeFace.left:
+          return (c, dotSize - 1 - r); // 90 deg CW
+        case CubeFace.right:
+          return (dotSize - 1 - c, r); // 270 deg CW
+        case CubeFace.top:
+          return (r, dotSize - 1 - c); // horizontal flip
+        case CubeFace.bottom:
+          return (dotSize - 1 - r, c); // vertical flip
+        case CubeFace.front:
+          return (r, c);
+      }
+    }
+
+    ArrowDirection transformDir(CubeFace face, ArrowDirection dir) {
+      switch (face) {
+        case CubeFace.back:
+          return switch (dir) {
+            ArrowDirection.up => ArrowDirection.down,
+            ArrowDirection.down => ArrowDirection.up,
+            ArrowDirection.left => ArrowDirection.right,
+            ArrowDirection.right => ArrowDirection.left,
+          };
+        case CubeFace.left:
+          return switch (dir) {
+            ArrowDirection.up => ArrowDirection.right,
+            ArrowDirection.right => ArrowDirection.down,
+            ArrowDirection.down => ArrowDirection.left,
+            ArrowDirection.left => ArrowDirection.up,
+          };
+        case CubeFace.right:
+          return switch (dir) {
+            ArrowDirection.up => ArrowDirection.left,
+            ArrowDirection.left => ArrowDirection.down,
+            ArrowDirection.down => ArrowDirection.right,
+            ArrowDirection.right => ArrowDirection.up,
+          };
+        case CubeFace.top:
+          return switch (dir) {
+            ArrowDirection.left => ArrowDirection.right,
+            ArrowDirection.right => ArrowDirection.left,
+            _ => dir,
+          };
+        case CubeFace.bottom:
+          return switch (dir) {
+            ArrowDirection.up => ArrowDirection.down,
+            ArrowDirection.down => ArrowDirection.up,
+            _ => dir,
+          };
+        case CubeFace.front:
+          return dir;
+      }
+    }
+
+    for (final face in const [
+      CubeFace.back,
+      CubeFace.left,
+      CubeFace.right,
+      CubeFace.top,
+      CubeFace.bottom,
+    ]) {
+      final existingInternal = config.sides[face]?.internalArrows ?? const [];
+      if (existingInternal.isNotEmpty || frontInternalTemplates.isEmpty) {
+        continue;
+      }
+      final prefix = face.name[0].toUpperCase();
+      for (int i = 0; i < frontInternalTemplates.length; i++) {
+        final tmpl = frontInternalTemplates[i];
+        final transformedNodes = <_JsonDotNode>[
+          for (final n in tmpl.path)
+            () {
+              final (tr, tc) = transformCoord(face, n.r, n.c);
+              return _JsonDotNode(face: face, r: tr, c: tc);
+            }(),
+        ];
+        final canPlace = transformedNodes.every(
+          (n) => !occupied[face]![n.c][n.r],
+        );
+        if (!canPlace) continue;
+        final hydrated = _JsonSideArrow(
+          rawId: '${prefix}_INT_${i + 1}',
+          arrowType: tmpl.arrowType,
+          isEdgeWrap: false,
+          escapeDirection: transformDir(face, tmpl.escapeDirection),
+          path: transformedNodes,
+        );
+        allRawArrows.add(hydrated);
+        markArrowNodes(hydrated);
+      }
+    }
+
+    // Build initial CanvasArrows so we can check solvability when placing wraps.
+    final arrows = <CanvasArrow>[];
+    for (int i = 0; i < allRawArrows.length; i++) {
+      final converted = toCanvasArrow(allRawArrows[i], i + 1);
+      if (converted != null) arrows.add(converted);
+    }
+
+    // 3. Hydrate border edge-wrapping arrows for back, left, right, top, bottom
+    // so every face respects the ~34 wrapping-dot border quota without overlaps.
+    var nextId = arrows.length + 1;
+    final borderWraps = <CanvasArrow>[
+      for (final a in arrows)
+        if (a.crossesEdge) a,
+    ];
+
+    bool tryAddBorderWrap(_JsonSideArrow candidate) {
+      for (final node in candidate.path) {
+        if (node.c < 0 ||
+            node.c >= dotSize ||
+            node.r < 0 ||
+            node.r >= dotSize) {
+          return false;
+        }
+        if (occupied[node.face]![node.c][node.r]) return false;
+      }
+      final converted = toCanvasArrow(candidate, nextId);
+      if (converted == null) return false;
+      borderWraps.add(converted);
+      if (!_arrowsSolvable(borderWraps, grid)) {
+        borderWraps.removeLast();
+        return false;
+      }
+      arrows.add(converted);
+      markArrowNodes(candidate);
+      nextId++;
+      return true;
+    }
+
+    // 3a. Mirror front's 10 border wraps cleanly onto back if back wraps are empty.
+    if ((config.sides[CubeFace.back]?.edgeWrappingArrows ?? const []).isEmpty) {
+      final backWraps = <_JsonSideArrow>[
+        _JsonSideArrow(
+          rawId: 'BW_TOP_3',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 9),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 10),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 11),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 1),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 0),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_TOP_2',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 5),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 6),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 7),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 5),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 4),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_TOP_1',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 1),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 2),
+            _JsonDotNode(face: CubeFace.back, r: 0, c: 3),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 9),
+            _JsonDotNode(face: CubeFace.top, r: 0, c: 8),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_BOT_3',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 9),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 10),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 11),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 1),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 0),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_BOT_2',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 5),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 6),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 7),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 5),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 4),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_BOT_1',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.left,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 1),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 2),
+            _JsonDotNode(face: CubeFace.back, r: 12, c: 3),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 9),
+            _JsonDotNode(face: CubeFace.bottom, r: 12, c: 8),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_LFT_2',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.down,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 6, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 7, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 8, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 9, c: 12),
+            _JsonDotNode(face: CubeFace.left, r: 9, c: 0),
+            _JsonDotNode(face: CubeFace.left, r: 10, c: 0),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_LFT_1',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.down,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 1, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 2, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 3, c: 12),
+            _JsonDotNode(face: CubeFace.back, r: 4, c: 12),
+            _JsonDotNode(face: CubeFace.left, r: 4, c: 0),
+            _JsonDotNode(face: CubeFace.left, r: 5, c: 0),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_RGT_2',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.down,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 6, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 7, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 8, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 9, c: 0),
+            _JsonDotNode(face: CubeFace.right, r: 9, c: 12),
+            _JsonDotNode(face: CubeFace.right, r: 10, c: 12),
+          ],
+        ),
+        _JsonSideArrow(
+          rawId: 'BW_RGT_1',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: ArrowDirection.down,
+          path: [
+            _JsonDotNode(face: CubeFace.back, r: 1, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 2, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 3, c: 0),
+            _JsonDotNode(face: CubeFace.back, r: 4, c: 0),
+            _JsonDotNode(face: CubeFace.right, r: 4, c: 12),
+            _JsonDotNode(face: CubeFace.right, r: 5, c: 12),
+          ],
+        ),
+      ];
+      for (final bw in backWraps) {
+        tryAddBorderWrap(bw);
+      }
+    }
+
+    // 3b. Fill wraps along the 4 side edges (left<->top, right<->top,
+    // left<->bottom, right<->bottom) up to each side's wrapping dot quota.
+    (int, int) borderCell(CubeFace face, ArrowDirection edgeDir, int pos) {
+      switch (edgeDir) {
+        case ArrowDirection.up:
+          return (0, pos);
+        case ArrowDirection.down:
+          return (dotSize - 1, pos);
+        case ArrowDirection.left:
+          return (pos, 0);
+        case ArrowDirection.right:
+          return (pos, dotSize - 1);
+      }
+    }
+
+    ArrowDirection borderTangentDir(ArrowDirection edgeDir, int stepSign) {
+      final horizontalEdge =
+          edgeDir == ArrowDirection.up || edgeDir == ArrowDirection.down;
+      if (horizontalEdge) {
+        return stepSign >= 0 ? ArrowDirection.right : ArrowDirection.left;
+      }
+      return stepSign >= 0 ? ArrowDirection.down : ArrowDirection.up;
+    }
+
+    bool attemptBorderBridge({
+      required CubeFace srcFace,
+      required ArrowDirection srcEdgeDir,
+      required int startPos,
+      required int srcCount,
+      required int stepSign,
+    }) {
+      final destFace = config.neighborOf(srcFace, srcEdgeDir);
+      if (destFace == null) return false;
+      final srcQuota = config.sides[srcFace]?.targetWrappingDots ?? 34;
+      final destQuota = config.sides[destFace]?.targetWrappingDots ?? 34;
+      if (borderDotCounts[srcFace]! + srcCount > srcQuota) return false;
+      if (borderDotCounts[destFace]! + 2 > destQuota) return false;
+
+      final srcNodes = <_JsonDotNode>[];
+      for (int k = 0; k < srcCount; k++) {
+        final pos = startPos + stepSign * k;
+        if (pos < 0 || pos >= dotSize) return false;
+        final (r, c) = borderCell(srcFace, srcEdgeDir, pos);
+        srcNodes.add(_JsonDotNode(face: srcFace, r: r, c: c));
+      }
+
+      final exitNode = srcNodes.last;
+      final exitGrid = dotToGrid(exitNode.r, exitNode.c);
+      final seamA = seamPointOnEdge(srcEdgeDir, exitGrid);
+      final seamB = CubeGeometry.mapAcross(srcFace, seamA, destFace, grid);
+      if (seamB == null) return false;
+      final inward = CubeGeometry.inwardDirection(destFace, srcFace);
+      if (inward == Offset.zero) return false;
+      final stepHalf = 0.5 * grid / dotSize;
+      final dC0 = toDotIndex(seamB.dx + inward.dx * stepHalf);
+      final dR0 = toDotIndex(seamB.dy + inward.dy * stepHalf);
+
+      ArrowDirection? destEdgeDir;
+      for (final d in ArrowDirection.values) {
+        if (config.neighborOf(destFace, d) == srcFace) {
+          destEdgeDir = d;
+          break;
+        }
+      }
+      if (destEdgeDir == null) return false;
+
+      final isDestHoriz = destEdgeDir == ArrowDirection.up ||
+          destEdgeDir == ArrowDirection.down;
+      for (final tangSign in const [1, -1]) {
+        final dC1 = isDestHoriz ? dC0 + tangSign : dC0;
+        final dR1 = isDestHoriz ? dR0 : dR0 + tangSign;
+        if (dC1 < 0 || dC1 >= dotSize || dR1 < 0 || dR1 >= dotSize) continue;
+        final escDir = borderTangentDir(destEdgeDir, tangSign);
+        final candidate = _JsonSideArrow(
+          rawId: 'SW_$nextId',
+          arrowType: 'edge_wrap',
+          isEdgeWrap: true,
+          escapeDirection: escDir,
+          path: [
+            ...srcNodes,
+            _JsonDotNode(face: destFace, r: dR0, c: dC0),
+            _JsonDotNode(face: destFace, r: dR1, c: dC1),
+          ],
+        );
+        if (tryAddBorderWrap(candidate)) return true;
+      }
+      return false;
+    }
+
+    const sideEdgePairs = [
+      (CubeFace.left, ArrowDirection.up, CubeFace.top, ArrowDirection.left),
+      (CubeFace.right, ArrowDirection.up, CubeFace.top, ArrowDirection.right),
+      (
+        CubeFace.left,
+        ArrowDirection.down,
+        CubeFace.bottom,
+        ArrowDirection.left,
+      ),
+      (
+        CubeFace.right,
+        ArrowDirection.down,
+        CubeFace.bottom,
+        ArrowDirection.right,
+      ),
+    ];
+
+    for (final (faceA, edgeA, faceB, edgeB) in sideEdgePairs) {
+      // Alternate wraps from faceA -> faceB and faceB -> faceA across the 0..12 border.
+      final slots = [
+        (faceA, edgeA, 1, 4, 1),
+        (faceB, edgeB, 11, 3, -1),
+        (faceA, edgeA, 6, 3, 1),
+      ];
+      for (final (sFace, sEdge, startPos, count, sign) in slots) {
+        if ((config.sides[sFace]?.edgeWrappingArrows ?? const []).isNotEmpty) {
+          continue;
+        }
+        attemptBorderBridge(
+          srcFace: sFace,
+          srcEdgeDir: sEdge,
+          startPos: startPos,
+          srcCount: count,
+          stepSign: sign,
+        );
+      }
+    }
+
+    // Top-up pass: fill any remaining border capacity (< 34 quota) cleanly.
+    for (final (faceA, edgeA, faceB, edgeB) in sideEdgePairs) {
+      for (final (sFace, sEdge) in [(faceA, edgeA), (faceB, edgeB)]) {
+        if ((config.sides[sFace]?.edgeWrappingArrows ?? const []).isNotEmpty) {
+          continue;
+        }
+        for (final pos in const [0, 1, 2, 4, 5, 7, 8, 9, 10]) {
+          if (borderDotCounts[sFace]! >= 34) break;
+          attemptBorderBridge(
+            srcFace: sFace,
+            srcEdgeDir: sEdge,
+            startPos: pos,
+            srcCount: 3,
+            stepSign: 1,
+          );
+        }
+      }
+    }
+
+    // Validate all 6 faces have arrows and Stage 1 stays globally solvable.
+    assert(
+      CubeFace.values.every(
+        (f) => arrows.any((a) => a.placedOn == f),
+      ),
+    );
+    assert(
+      CubeFace.values.every(
+        (f) => internalDotCounts[f]! == 118,
+      ),
+    );
+    assert(_arrowsSolvable(arrows, grid));
+
+    return PuzzleLevel(
+      id: config.id,
+      name: config.levelName,
+      subtitle: config.subtitle.isNotEmpty ? config.subtitle : base.subtitle,
+      gridCols: gridSize,
+      gridRows: gridSize,
+      maxMistakes: config.maxMistakes,
+      walls: base.walls,
+      exits: base.exits,
+      arrows: arrows,
     );
   }
 

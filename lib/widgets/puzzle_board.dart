@@ -34,11 +34,13 @@ class PuzzleBoard extends StatefulWidget {
 class _ExitingArrow {
   final CanvasArrow arrow;
   final double totalDistance;
+  final double duration;
   double progress = 0.0;
 
   _ExitingArrow({
     required this.arrow,
     required this.totalDistance,
+    required this.duration,
   });
 }
 
@@ -255,7 +257,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     setState(() {
       for (final entry in _exitingArrows.entries) {
         final item = entry.value;
-        item.progress = (item.progress + dt / _exitDurationSeconds).clamp(0.0, 1.0);
+        item.progress = (item.progress + dt / item.duration).clamp(0.0, 1.0);
         if (item.progress >= 1.0) {
           item.arrow.isExited = true;
           item.arrow.exitDistance = 0.0;
@@ -735,9 +737,14 @@ class _PuzzleBoardState extends State<PuzzleBoard>
         _bumpTicker.stop();
         _bumpLast = null;
       }
+      final length = tapped.totalLength;
+      final duration =
+          (_exitDurationSeconds + math.max(0.0, length - 1.5) * 0.068)
+              .clamp(_exitDurationSeconds, 1.45);
       _exitingArrows[tapped.id] = _ExitingArrow(
         arrow: tapped,
-        totalDistance: tapped.totalLength + 25.0,
+        totalDistance: length + 25.0,
+        duration: duration,
       );
       if (!_exitTicker.isActive) {
         _exitLast = null;
@@ -1104,11 +1111,14 @@ class _ArrowCubePainter extends CustomPainter {
   static const Color primaryOrange = Color(0xFFFF550D);
   static const _Vec3 _light = _Vec3(0.28, 0.86, 0.42);
 
-  /// Shaft and head thickness in grid units. A little under the previous
-  /// 0.04 / 0.085 so the arrow stays narrow and still covers its center dots.
-  static const double _shaftHalf = 0.055;
+  /// Shaft and head thickness in grid units. Sized slightly above the dot
+  /// radius (~0.0554 on a 13x13 6x6 face) so dots sit completely hidden
+  /// beneath the arrow body, tail, and tip.
+  static const double _shaftHalf = 0.059;
   static const double _headLen = 0.229;
   static const double _headHalf = 0.132;
+  static const double _tailDotExtend = 0.072;
+  static const double _headDotExtend = 0.132;
 
   // Manual arrow border-radius controls (in grid units):
   // - _headCornerRadius: smooth border radius on arrow head tip and wing corners
@@ -1444,6 +1454,14 @@ class _ArrowCubePainter extends CustomPainter {
     if (arrow.exitDistance == 0 && !arrivalProgress.containsKey(arrow.id)) {
       points = _centerArrowOnDots(points, gridCols, gridRows);
     }
+    final coverage = _dotCoverageMetrics();
+    points = _extendArrowEndpoints(
+      points,
+      extendTail: true,
+      extendHead: true,
+      tailExtension: coverage.tailExtend,
+      headExtension: coverage.headExtend,
+    );
 
     if (scaleFactor != 1.0) {
       var minX = points.first.dx;
@@ -1460,7 +1478,7 @@ class _ArrowCubePainter extends CustomPainter {
       points = points.map((pt) => pivot + (pt - pivot) * scaleFactor).toList();
     }
 
-    final shaftHalf = _shaftHalf * scaleFactor;
+    final shaftHalf = coverage.shaftHalf * scaleFactor;
     final headLen = _headLen * scaleFactor;
     final headHalf = _headHalf * scaleFactor;
     final joined = _joinHead(points, headLen);
@@ -1477,6 +1495,53 @@ class _ArrowCubePainter extends CustomPainter {
       fill: fill,
       mapPoint: screen.map,
     );
+  }
+
+  ({double shaftHalf, double tailExtend, double headExtend})
+      _dotCoverageMetrics() {
+    // Match the 13x13 dot radius (spacing * 0.12) so even on larger grids
+    // dots remain completely covered beneath the tail, shaft, and arrowhead.
+    final dotRadius = (math.min(gridCols, gridRows) / 13.0) * 0.12;
+    return (
+      shaftHalf: math.max(_shaftHalf, dotRadius * 1.06),
+      tailExtend: math.max(_tailDotExtend, dotRadius * 1.30),
+      headExtend: math.max(_headDotExtend, dotRadius * 2.38),
+    );
+  }
+
+  /// Extends the tail backward and/or the head tip forward along their local
+  /// segments so start and end dots stay fully hidden under the arrow body.
+  List<Offset> _extendArrowEndpoints(
+    List<Offset> points, {
+    required bool extendTail,
+    required bool extendHead,
+    required double tailExtension,
+    required double headExtension,
+  }) {
+    if (points.length < 2) return points;
+    final out = List<Offset>.from(points);
+    if (extendTail && tailExtension > 0) {
+      for (var i = 1; i < out.length; i++) {
+        final delta = out[i] - out[0];
+        final len = delta.distance;
+        if (len > 0.001) {
+          out[0] = out[0] - (delta / len) * tailExtension;
+          break;
+        }
+      }
+    }
+    if (extendHead && headExtension > 0) {
+      final last = out.length - 1;
+      for (var i = last - 1; i >= 0; i--) {
+        final delta = out[last] - out[i];
+        final len = delta.distance;
+        if (len > 0.001) {
+          out[last] = out[last] + (delta / len) * headExtension;
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /// Shaft ends where the head begins, and the head tip is the moving end
@@ -1997,7 +2062,8 @@ class _ArrowCubePainter extends CustomPainter {
     final arrowColor =
         arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
     final fill = Paint()..color = arrowColor;
-    final half = _shaftHalf * scaleFactor;
+    final coverage = _dotCoverageMetrics();
+    final half = coverage.shaftHalf * scaleFactor;
     final headLen = _headLen * scaleFactor;
     final headHalf = _headHalf * scaleFactor;
 
@@ -2025,6 +2091,13 @@ class _ArrowCubePainter extends CustomPainter {
       if (arrow.exitDistance == 0 && !arrivalProgress.containsKey(arrow.id)) {
         grids = _centerArrowOnDots(grids, gridCols, gridRows);
       }
+      grids = _extendArrowEndpoints(
+        grids,
+        extendTail: isTail,
+        extendHead: isHead,
+        tailExtension: coverage.tailExtend * scaleFactor,
+        headExtension: coverage.headExtend * scaleFactor,
+      );
       final joined = isHead ? _joinHead(grids, headLen) : null;
       final shaft = joined?.shaft ?? grids;
 
