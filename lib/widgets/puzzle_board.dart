@@ -1200,7 +1200,7 @@ class _ArrowCubePainter extends CustomPainter {
     canvas.drawOval(
       outerRect,
       Paint()
-        ..color = const Color(0xFFE88652).withValues(alpha: 0.18)
+        ..color = const Color(0xFF000000).withValues(alpha: 0.42)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 18.0 * zoom),
     );
 
@@ -1212,7 +1212,7 @@ class _ArrowCubePainter extends CustomPainter {
     canvas.drawOval(
       coreRect,
       Paint()
-        ..color = const Color(0xFFB35E34).withValues(alpha: 0.12)
+        ..color = const Color(0xFF000000).withValues(alpha: 0.28)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, 9.0 * zoom),
     );
   }
@@ -1258,7 +1258,8 @@ class _ArrowCubePainter extends CustomPainter {
     path.close();
 
     // Pick the brightest and darkest corners relative to the 3D light vector
-    // so the gradient shifts naturally as the cube spins while keeping 0.95 alpha.
+    // so the gradient shifts slightly as the cube spins. The face color matches
+    // the dark gameplay background.
     var litIndex = 0;
     var shadowIndex = 0;
     var maxDot = rotatedCorners.first.dot(light);
@@ -1275,12 +1276,18 @@ class _ArrowCubePainter extends CustomPainter {
       }
     }
 
-    final faceBase = Color.lerp(const Color(0xFFD2D9E3), _baseColor(face), shade)!;
-    final highlightColor =
-        Color.lerp(faceBase, Colors.white, 0.45)!.withValues(alpha: 0.95);
-    final midColor = faceBase.withValues(alpha: 0.95);
-    final shadowColor =
-        Color.lerp(const Color(0xFFBDC7D6), faceBase, 0.68)!.withValues(alpha: 0.95);
+    const gameplayBackground = Color(0xFF10151D);
+    final faceBase = Color.lerp(
+      const Color(0xFF0C1016),
+      Color.lerp(gameplayBackground, const Color(0xFF141A24), shade),
+      0.72,
+    )!;
+    const faceAlpha = 0.9;
+    final highlightColor = Color.lerp(faceBase, const Color(0xFF1A2230), 0.55)!
+        .withValues(alpha: faceAlpha);
+    final midColor = faceBase.withValues(alpha: faceAlpha);
+    final shadowColor = Color.lerp(faceBase, const Color(0xFF0C1016), 0.45)!
+        .withValues(alpha: faceAlpha);
 
     final litCorner = projected[litIndex];
     final shadowCorner = projected[shadowIndex];
@@ -1318,7 +1325,7 @@ class _ArrowCubePainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFF8B95A3)
+        ..color = const Color(0xFF10151D).withValues(alpha: 0.5)
         ..style = PaintingStyle.stroke
         ..strokeWidth = (edge * 0.16).clamp(0.05, 0.05).toDouble()
         ..strokeJoin = StrokeJoin.round,
@@ -1386,10 +1393,10 @@ class _ArrowCubePainter extends CustomPainter {
     if (spacing < 0.8) return;
 
     final dotColor = Color.lerp(
-      const Color(0xFF748392),
-      const Color(0xFFA9B8C8),
+      const Color(0xFF5C6B7C),
+      const Color(0xFF8FA0B3),
       0.25 + 0.75 * shade,
-    )!.withValues(alpha: 0.70);
+    )!.withValues(alpha: 0.88);
     final paint = Paint()..color = dotColor;
     final radius = spacing * 0.12;
 
@@ -1409,23 +1416,6 @@ class _ArrowCubePainter extends CustomPainter {
 
   bool _faceVisible(CubeFace face) {
     return orientation.rotate(_FaceFrame.of(face).normal).z > 0.015;
-  }
-
-  Color _baseColor(CubeFace face) {
-    switch (face) {
-      case CubeFace.front:
-        return const Color(0xFFFFFFFF);
-      case CubeFace.back:
-        return const Color(0xFFF3F4F6);
-      case CubeFace.left:
-        return const Color(0xFFF5F6F8);
-      case CubeFace.right:
-        return const Color(0xFFF7F8FA);
-      case CubeFace.top:
-        return const Color(0xFFFFFFFF);
-      case CubeFace.bottom:
-        return const Color(0xFFEEF0F3);
-    }
   }
 
   void _paintArrow(
@@ -2202,4 +2192,26 @@ _FaceScreen _buildFaceScreen({
   final stepV = (projectGrid(mid + const Offset(0, 1)) - center).distance;
 
   return _FaceScreen(unit: math.min(stepU, stepV), map: projectGrid);
+}
+
+/// Projects a grid point the way the resting gameplay cube does.
+/// Used by widget tests to tap a specific arrow after the intro settles.
+@visibleForTesting
+Offset projectedRestingGridPoint({
+  required CubeFace face,
+  required Offset grid,
+  required int gridCols,
+  required int gridRows,
+  required Size size,
+}) {
+  const restYaw = -0.72;
+  const restPitch = 0.50;
+  final orientation = _Quat.axisAngle(const _Vec3(1, 0, 0), restPitch)
+      .multiplied(_Quat.axisAngle(const _Vec3(0, 1, 0), restYaw));
+  final world = _FaceFrame.of(face).gridToWorld(grid, gridCols, gridRows);
+  return _CubeMath.project(
+    orientation.rotate(world),
+    size,
+    zoom: 1.014,
+  );
 }

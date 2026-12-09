@@ -3,8 +3,8 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
-/// Full-screen minimalist gameplay background with subtle warm peach glow,
-/// soft wrapping ribbon, floating particles, and bottom-right orange wave.
+/// Full-screen dark gameplay background with a cool center glow,
+/// a faint wrapping ribbon, and a muted orange wave in the corner.
 class GameplayBackground extends StatelessWidget {
   const GameplayBackground({super.key});
 
@@ -33,7 +33,7 @@ class _GameplayBackgroundPainter extends CustomPainter {
     final h = size.height;
     final rect = Offset.zero & size;
 
-    // 1. Clean white/off-white full-screen canvas with subtle warm peach center gradient.
+    // Deep blue-charcoal canvas. Only the gameplay screen uses this theme.
     canvas.drawRect(
       rect,
       Paint()
@@ -41,15 +41,15 @@ class _GameplayBackgroundPainter extends CustomPainter {
           Offset(w * 0.5, 0),
           Offset(w * 0.5, h),
           const [
-            Color(0xFFFFFFFF),
-            Color(0xFFFFFCF9),
-            Color(0xFFFFF6EE),
+            Color(0xFF141A24),
+            Color(0xFF10151D),
+            Color(0xFF0C1016),
           ],
           const [0.0, 0.52, 1.0],
         ),
     );
 
-    // Soft ambient warm peach glow behind the main 3D cube area.
+    // Soft cool glow behind the cube so the translucent faces have something to catch.
     final cubeCenter = Offset(w * 0.5, h * 0.50);
     canvas.drawRect(
       rect,
@@ -58,9 +58,9 @@ class _GameplayBackgroundPainter extends CustomPainter {
           cubeCenter,
           math.max(w, h) * 0.44,
           [
-            const Color(0xFFFFB285).withValues(alpha: 0.20),
-            const Color(0xFFFFDFC9).withValues(alpha: 0.10),
-            const Color(0xFFFFFFFF).withValues(alpha: 0.0),
+            const Color(0xFF3C4C66).withValues(alpha: 0.38),
+            const Color(0xFF243044).withValues(alpha: 0.16),
+            const Color(0xFF10151D).withValues(alpha: 0.0),
           ],
           const [0.0, 0.52, 1.0],
         ),
@@ -104,10 +104,10 @@ class _GameplayBackgroundPainter extends CustomPainter {
           Offset(0, h * 0.46),
           Offset(w, h * 0.46),
           [
-            const Color(0xFFFFD8BF).withValues(alpha: 0.0),
-            const Color(0xFFFFC8A4).withValues(alpha: 0.24),
-            const Color(0xFFFFB88D).withValues(alpha: 0.22),
-            const Color(0xFFFFD8BF).withValues(alpha: 0.0),
+            const Color(0xFF6E829C).withValues(alpha: 0.0),
+            const Color(0xFF8EA2BC).withValues(alpha: 0.16),
+            const Color(0xFF7E93B0).withValues(alpha: 0.14),
+            const Color(0xFF6E829C).withValues(alpha: 0.0),
           ],
           const [0.0, 0.28, 0.72, 1.0],
         ),
@@ -130,9 +130,9 @@ class _GameplayBackgroundPainter extends CustomPainter {
           Offset(0, h * 0.56),
           Offset(w, h * 0.56),
           [
-            const Color(0xFFFFCFAF).withValues(alpha: 0.0),
-            const Color(0xFFFFBA8F).withValues(alpha: 0.20),
-            const Color(0xFFFFCFAF).withValues(alpha: 0.0),
+            const Color(0xFF9AABBE).withValues(alpha: 0.0),
+            const Color(0xFFB7C6D6).withValues(alpha: 0.12),
+            const Color(0xFF9AABBE).withValues(alpha: 0.0),
           ],
           const [0.0, 0.5, 1.0],
         ),
@@ -169,8 +169,8 @@ class _GameplayBackgroundPainter extends CustomPainter {
           Offset(w * 0.725, h),
           Offset(w, h * 0.825),
           [
-            const Color(0xFFFFD3B5).withValues(alpha: 0.42),
-            const Color(0xFFFFAD7A).withValues(alpha: 0.55),
+            const Color(0xFF7A3A1C).withValues(alpha: 0.28),
+            const Color(0xFFB85A28).withValues(alpha: 0.36),
           ],
         ),
     );
@@ -204,9 +204,9 @@ class _GameplayBackgroundPainter extends CustomPainter {
           Offset(w * 0.75, h),
           Offset(w, h * 0.85),
           const [
-            Color(0xFFFF8847),
-            Color(0xFFFF550D),
-            Color(0xFFE94600),
+            Color(0xFFC65A28),
+            Color(0xFF9A3E14),
+            Color(0xFF6E2A0C),
           ],
           const [0.0, 0.58, 1.0],
         ),
@@ -276,7 +276,7 @@ class TapToRotateHintBar extends StatefulWidget {
 class _TapToRotateHintBarState extends State<TapToRotateHintBar>
     with _TutorialClockMixin {
   static const TextStyle _hintTextStyle = TextStyle(
-    color: Color(0xFF6B7280),
+    color: Color(0xFFD5DDE8),
     fontSize: 12.5,
     fontWeight: FontWeight.w600,
     letterSpacing: 0.2,
@@ -367,7 +367,7 @@ class _TapToRotateHintBarState extends State<TapToRotateHintBar>
                 child: const Icon(
                   Icons.rotate_right_rounded,
                   size: 22,
-                  color: Color(0xFF6B7280),
+                  color: Color(0xFFD5DDE8),
                 ),
               ),
               const SizedBox(width: 6),
@@ -577,11 +577,11 @@ class _CubeTutorialOverlayState extends State<CubeTutorialOverlay>
       height: 30,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.88),
-        border: Border.all(color: const Color(0xFFFFD8C2), width: 1.1),
+        color: const Color(0xFF243044).withValues(alpha: 0.94),
+        border: Border.all(color: const Color(0xFFFF8A5C), width: 1.1),
         boxShadow: [
           BoxShadow(
-            color: primaryOrange.withValues(alpha: 0.14),
+            color: Colors.black.withValues(alpha: 0.28),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -600,8 +600,8 @@ class _CubeTutorialOverlayState extends State<CubeTutorialOverlay>
       height: 34,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: Colors.white.withValues(alpha: 0.92),
-        border: Border.all(color: primaryOrange.withValues(alpha: 0.45), width: 1.4),
+        color: const Color(0xFF243044).withValues(alpha: 0.94),
+        border: Border.all(color: primaryOrange.withValues(alpha: 0.7), width: 1.4),
         boxShadow: [
           BoxShadow(
             color: primaryOrange.withValues(alpha: 0.18),
