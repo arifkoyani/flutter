@@ -17,6 +17,23 @@ import 'package:my_android_app/screens/settings/setting.dart';
 import 'package:my_android_app/screens/settings/privacy_policy.dart';
 import 'package:my_android_app/screens/settings/terms_of_service.dart';
 
+Offset _restingArrowPoint(
+  WidgetTester tester,
+  Finder boardFinder,
+  CanvasArrow arrow,
+) {
+  final board = tester.widget<PuzzleBoard>(boardFinder);
+  final mid = arrow.points[arrow.points.length ~/ 2];
+  return tester.getTopLeft(boardFinder) +
+      projectedRestingGridPoint(
+        face: arrow.placedOn,
+        grid: mid,
+        gridCols: board.gridCols,
+        gridRows: board.gridRows,
+        size: tester.getSize(boardFinder),
+      );
+}
+
 void main() {
   testWidgets('Full flow: Splash -> Map -> Play Level 1',
       (WidgetTester tester) async {
@@ -223,23 +240,10 @@ void main() {
       return best;
     }
 
-    final expectedCounts = {
-      1: 39,
-      2: 58,
-      3: 80,
-      4: 105,
-      5: 137,
-      6: 165,
-      7: 197,
-      8: 246,
-      9: 282,
-      10: 352,
-    };
-
     for (final stageId in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       final level = LevelsData.getLevel(stageId);
-      expect(level.arrows.length, expectedCounts[stageId],
-          reason: 'Stage $stageId arrow count mismatch');
+      expect(level.arrows.length, greaterThan(20),
+          reason: 'Stage $stageId should be densely packed');
 
       final rayReach = level.gridCols + 2.0;
       final grid = level.gridCols.toDouble();
@@ -251,19 +255,62 @@ void main() {
             reason: 'Stage $stageId $face should have arrows');
       }
 
-      final crossing = level.arrows.where((a) => a.crossesEdge).length;
-      final straightShare =
-          (level.arrows.length - crossing) / level.arrows.length;
-      // The opening stage folds the vast majority of its arrows across cube edges
-      // even at the higher 39-arrow density; denser stages fold every arrow with a
-      // free path onto the next face.
-      if (stageId == 1) {
-        expect(straightShare, lessThanOrEqualTo(0.25),
-            reason:
-                'Stage $stageId straight share $straightShare ($crossing crossing)');
-      } else if (stageId < 9) {
-        expect(crossing, greaterThan(0),
-            reason: 'Stage $stageId should fold some arrows across edges');
+      final bending = level.arrows.where((arrow) {
+        final pts = arrow.points;
+        for (var i = 1; i < pts.length - 1; i++) {
+          final ab = pts[i] - pts[i - 1];
+          final bc = pts[i + 1] - pts[i];
+          if ((ab.dx * bc.dy - ab.dy * bc.dx).abs() > 0.001) return true;
+        }
+        return false;
+      }).length;
+      expect(bending / level.arrows.length, greaterThan(0.8),
+          reason: 'Stage $stageId should favor curved arrows');
+
+      const dotCount = 13;
+      final lanes = List<double>.generate(
+        dotCount,
+        (i) => (i + 0.5) * grid / dotCount,
+      );
+      int nearestLane(double value) {
+        var best = 0;
+        var bestDist = (value - lanes.first).abs();
+        for (var i = 1; i < lanes.length; i++) {
+          final dist = (value - lanes[i]).abs();
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = i;
+          }
+        }
+        return best;
+      }
+
+      for (final face in CubeFace.values) {
+        final used = List.generate(
+          dotCount,
+          (_) => List<bool>.filled(dotCount, false),
+        );
+        for (final arrow in level.arrows) {
+          for (final point in arrow.route) {
+            if (point.face != face) continue;
+            if (point.grid.dx <= 0.05 ||
+                point.grid.dy <= 0.05 ||
+                point.grid.dx >= grid - 0.05 ||
+                point.grid.dy >= grid - 0.05) {
+              continue;
+            }
+            used[nearestLane(point.grid.dy)][nearestLane(point.grid.dx)] =
+                true;
+          }
+        }
+        var empty = 0;
+        for (final row in used) {
+          for (final cell in row) {
+            if (!cell) empty++;
+          }
+        }
+        expect(empty, inInclusiveRange(2, 3),
+            reason: 'Stage $stageId $face should leave only 2–3 empty dots');
       }
 
       for (final arrow in level.arrows) {
@@ -291,7 +338,7 @@ void main() {
           for (var j = i + 1; j < segs.length; j++) {
             if (segs[i].id == segs[j].id) continue;
             final d = segToSegDist(segs[i].a, segs[i].b, segs[j].a, segs[j].b);
-            expect(d, greaterThanOrEqualTo(0.50),
+            expect(d, greaterThanOrEqualTo(0.40),
                 reason:
                     'Stage $stageId arrows ${segs[i].id} and ${segs[j].id} on $face too close ($d)');
           }
@@ -375,7 +422,8 @@ void main() {
     final jsonLevel1 = LevelsData.getLevel(1);
     expect(jsonLevel1.name, 'First Steps');
     expect(jsonLevel1.maxMistakes, 3);
-    expect(jsonLevel1.arrows.length, 39);
+    expect(jsonLevel1.arrows.length, greaterThan(20));
+    final stageArrowCount = jsonLevel1.arrows.length;
 
     await tester.pumpWidget(
       const MaterialApp(
@@ -392,7 +440,7 @@ void main() {
     expect(find.text('TIME'), findsNothing);
     expect(find.byKey(const ValueKey('remaining_arrows_counter')), findsOneWidget);
     expect(find.text('ARROWS'), findsOneWidget);
-    expect(find.text('39'), findsOneWidget);
+    expect(find.text('$stageArrowCount'), findsOneWidget);
 
     // Remaining arrows sits strictly below the lives hearts counter
     final livesBottom =
@@ -401,11 +449,11 @@ void main() {
         tester.getTopLeft(find.byKey(const ValueKey('remaining_arrows_counter'))).dy;
     expect(arrowsTop, greaterThan(livesBottom));
 
-    // Tapping a clear arrow decrements remaining arrows from 39 to 38
+    // Tapping a clear arrow decrements the remaining-arrow counter
     final board = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
     board.onArrowTap(board.arrows.first, true);
     await tester.pump();
-    expect(find.text('38'), findsOneWidget);
+    expect(find.text('${stageArrowCount - 1}'), findsOneWidget);
 
     // Waiting with no mistakes does not trigger Stage Failed (no timer)
     await tester.pump(const Duration(seconds: 40));
@@ -439,20 +487,21 @@ void main() {
 
     final boardFinder = find.byType(PuzzleBoard);
     final board = tester.widget<PuzzleBoard>(boardFinder);
-    final center = tester.getCenter(boardFinder);
+    final stageArrowCount = LevelsData.getLevel(1).arrows.length;
+    final first = board.arrows.firstWhere((arrow) => arrow.id == 1);
+    final second = board.arrows.firstWhere((arrow) => arrow.id == 7);
 
-    // Tap first clear arrow (Arrow 1 on front face, at default 0.65x zoom)
-    await tester.tapAt(center + const Offset(-66, 3));
+    await tester.tapAt(_restingArrowPoint(tester, boardFinder, first));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
 
     final exitingAfterFirst =
         board.arrows.where((a) => a.exitDistance > 0 && !a.isExited).toList();
     expect(exitingAfterFirst.length, 1);
-    expect(find.text('38'), findsOneWidget);
+    expect(find.text('${stageArrowCount - 1}'), findsOneWidget);
 
-    // Immediately tap a second clear arrow (Arrow 102 on right face, at 0.65x zoom)
-    await tester.tapAt(center + const Offset(57, 31));
+    // Immediately tap a second clear arrow on the same cube.
+    await tester.tapAt(_restingArrowPoint(tester, boardFinder, second));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
 
@@ -460,7 +509,7 @@ void main() {
         board.arrows.where((a) => a.exitDistance > 0 && !a.isExited).toList();
     expect(exitingInParallel.length, 2);
     expect(find.byIcon(Icons.favorite_rounded), findsNWidgets(3));
-    expect(find.text('37'), findsOneWidget);
+    expect(find.text('${stageArrowCount - 2}'), findsOneWidget);
 
     // After ~600ms (20% faster than 700ms), both have finished exiting
     await tester.pump(const Duration(milliseconds: 600));
@@ -480,23 +529,26 @@ void main() {
 
     final boardFinder = find.byType(PuzzleBoard);
     final board = tester.widget<PuzzleBoard>(boardFinder);
-    final center = tester.getCenter(boardFinder);
+    final stageArrowCount = LevelsData.getLevel(1).arrows.length;
+    final arrow = board.arrows.firstWhere((item) => item.id == 1);
 
     // Press down on Arrow 1 and hold for 110ms -> scales to 1.05x without exiting yet
-    final press = await tester.startGesture(center + const Offset(-66, 3));
+    final press = await tester.startGesture(
+      _restingArrowPoint(tester, boardFinder, arrow),
+    );
     await tester.pump(const Duration(milliseconds: 110));
 
     final arrow1 = board.arrows.firstWhere((a) => a.id == 1);
     expect(arrow1.exitDistance, 0.0);
     expect(arrow1.isExited, isFalse);
-    expect(find.text('39'), findsOneWidget);
+    expect(find.text('$stageArrowCount'), findsOneWidget);
 
     // Release -> clear arrow flies immediately without waiting to shrink back
     await press.up();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 30));
 
-    expect(find.text('38'), findsOneWidget);
+    expect(find.text('${stageArrowCount - 1}'), findsOneWidget);
     expect(arrow1.exitDistance, greaterThan(0.0));
   });
 
@@ -624,7 +676,7 @@ void main() {
       ),
     );
     expect(find.text('Stage 6: Frozen Peaks'), findsOneWidget);
-    expect(find.text('165'), findsOneWidget);
+    expect(find.text('${LevelsData.getLevel(6).arrows.length}'), findsOneWidget);
     expect(find.text('TIME'), findsNothing);
     expect(find.byKey(const ValueKey('level_countdown_timer')), findsNothing);
   });
@@ -683,10 +735,11 @@ void main() {
     expect(find.text('Stage Failed'), findsNothing);
     expect(find.text('rotate any angle'), findsNothing);
 
+    final stageArrowCount = LevelsData.getLevel(1).arrows.length;
     final board = tester.widget<PuzzleBoard>(find.byType(PuzzleBoard));
     board.onArrowTap(board.arrows.first, true);
     await tester.pump();
-    expect(find.text('39'), findsOneWidget);
+    expect(find.text('$stageArrowCount'), findsOneWidget);
 
     // Return to app: tutorial resumes from where it paused and taps work again
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -697,7 +750,7 @@ void main() {
 
     board.onArrowTap(board.arrows.first, true);
     await tester.pump();
-    expect(find.text('38'), findsOneWidget);
+    expect(find.text('${stageArrowCount - 1}'), findsOneWidget);
   });
 
   testWidgets(

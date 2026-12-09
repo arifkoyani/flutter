@@ -249,15 +249,16 @@ class _GamePlayScreenState extends State<GamePlayScreen>
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.black),
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Color(0xFFF4F7FB)),
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
           'Stage ${_level.id}: ${_level.name}',
           style: const TextStyle(
-            color: Colors.black,
+            color: Color(0xFFF4F7FB),
             fontSize: 18,
             fontWeight: FontWeight.bold,
           ),
@@ -372,17 +373,17 @@ class _GamePlayScreenState extends State<GamePlayScreen>
           vertical: 8,
         ),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: const Color(0xFF1B2330),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
+              color: Colors.black.withValues(alpha: 0.28),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
           ],
           border: Border.all(
-            color: const Color(0xFFEEEEEE),
+            color: const Color(0xFF314056),
             width: 1.2,
           ),
         ),
@@ -408,7 +409,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                   size: 24,
                   color: isAlive
                       ? const Color(0xFFFF3B30)
-                      : const Color(0xFFD1D5DB),
+                      : const Color(0xFF5C6B80),
                 ),
               ),
             );
@@ -424,17 +425,17 @@ class _GamePlayScreenState extends State<GamePlayScreen>
         key: const ValueKey('remaining_arrows_counter'),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: const Color(0xFF1B2330),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
+              color: Colors.black.withValues(alpha: 0.28),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
           ],
           border: Border.all(
-            color: const Color(0xFFEEEEEE),
+            color: const Color(0xFF314056),
             width: 1.2,
           ),
         ),
@@ -450,7 +451,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
             const Text(
               'ARROWS',
               style: TextStyle(
-                color: Color(0xFF8E8E93),
+                color: Color(0xFFB7C2D0),
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.0,
@@ -460,7 +461,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
             Text(
               '$_remainingArrows',
               style: const TextStyle(
-                color: Colors.black,
+                color: Color(0xFFF4F7FB),
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
                 fontFeatures: [FontFeature.tabularFigures()],
@@ -532,7 +533,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   Widget _buildVictoryDialog(int stars) {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFF1B2330),
       child: Padding(
         padding: const EdgeInsets.all(24.0),
         child: Column(
@@ -546,7 +547,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                 return Icon(
                   Icons.star_rounded,
                   size: 44,
-                  color: isAwarded ? const Color(0xFFFFB800) : const Color(0xFFE0E0E0),
+                  color: isAwarded ? const Color(0xFFFFB800) : const Color(0xFF3A4658),
                 );
               }),
             ),
@@ -557,7 +558,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
               style: TextStyle(
                 fontSize: 24,
                 fontWeight: FontWeight.w900,
-                color: Colors.black,
+                color: Color(0xFFF4F7FB),
               ),
             ),
             const SizedBox(height: 6),
@@ -565,7 +566,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
               'You cleared all ${_arrows.length} arrows successfully!',
               textAlign: TextAlign.center,
               style: const TextStyle(
-                color: Color(0xFF666666),
+                color: Color(0xFFB7C2D0),
                 fontSize: 13.5,
               ),
             ),
@@ -615,7 +616,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
               child: const Text(
                 'Adventure Map',
                 style: TextStyle(
-                  color: Color(0xFF666666),
+                  color: Color(0xFFB7C2D0),
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -630,7 +631,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
   Widget _buildGameOverDialog() {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFF1B2330),
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0.0, end: 1.0),
         duration: const Duration(seconds: 1),
@@ -668,7 +669,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w900,
-                  color: Colors.black,
+                  color: Color(0xFFF4F7FB),
                 ),
               ),
               const SizedBox(height: 6),
@@ -676,7 +677,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                 'You made ${_level.maxMistakes} mistakes.\nCheck the path of the arrows carefully!',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  color: Color(0xFF666666),
+                  color: Color(0xFFB7C2D0),
                   fontSize: 13.5,
                 ),
               ),
@@ -717,7 +718,7 @@ class _GamePlayScreenState extends State<GamePlayScreen>
                 child: const Text(
                   'Back to Adventure Map',
                   style: TextStyle(
-                    color: Color(0xFF666666),
+                    color: Color(0xFFB7C2D0),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
