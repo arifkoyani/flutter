@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
@@ -69,8 +70,12 @@ class _PuzzleBoardState extends State<PuzzleBoard>
   static const double _exitDurationSeconds = 0.700 / 1.20;
 
   int? _pressedArrowId;
-  int? _highlightedArrowId;
+  final Set<int> _highlightedArrowIds = {};
   CanvasArrow? _pendingOutcomeArrow;
+
+  /// Set only after a 0.5s hold. Draws the exit line and recolors the arrow.
+  int? _heldArrowId;
+  Timer? _holdPreviewTimer;
 
   late final AnimationController _pressController;
   late final Animation<double> _pressAnimation;
@@ -288,9 +293,12 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     _exitTicker.stop();
     _exitLast = null;
     _clearBumps();
-    _highlightedArrowId = null;
+    _highlightedArrowIds.clear();
     _pendingOutcomeArrow = null;
     _pressedArrowId = null;
+    _holdPreviewTimer?.cancel();
+    _holdPreviewTimer = null;
+    _heldArrowId = null;
     _pressController.reset();
 
     _playIntro();
@@ -308,6 +316,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
 
   @override
   void dispose() {
+    _holdPreviewTimer?.cancel();
     _spinTicker.dispose();
     _bumpTicker.dispose();
     _exitTicker.dispose();
@@ -400,8 +409,25 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     }
   }
 
+  void _scheduleHoldPreview(int arrowId) {
+    _holdPreviewTimer?.cancel();
+    _holdPreviewTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted || _dragged || _pinched || _activePointer == null) return;
+      setState(() => _heldArrowId = arrowId);
+    });
+  }
+
+  void _clearHeldArrow() {
+    _holdPreviewTimer?.cancel();
+    _holdPreviewTimer = null;
+    if (_heldArrowId == null) return;
+    _heldArrowId = null;
+    if (mounted) setState(() {});
+  }
+
   void _cancelPressVisual() {
     _pendingOutcomeArrow = null;
+    _clearHeldArrow();
     if (_pressController.value > 0.0) {
       _pressController.reverse();
     } else if (_pressedArrowId != null) {
@@ -437,6 +463,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
           _pressedArrowId = hit.id;
         });
         _pressController.forward(from: 0.0);
+      }
+      if (hit != null) {
+        _scheduleHoldPreview(hit.id);
       }
     } else {
       _cancelPressVisual();
@@ -563,6 +592,13 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     }
     if (event.pointer != _activePointer) return;
     _activePointer = null;
+    // A hold that already showed the direction preview is not a tap.
+    final suppressTap = _heldArrowId != null;
+    _clearHeldArrow();
+    if (suppressTap) {
+      _cancelPressVisual();
+      return;
+    }
     if (!_dragged) {
       _handleTap(_downPos, size);
       return;
@@ -728,7 +764,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
     final isClear = _isPathClear(tapped);
 
     if (isClear) {
-      _highlightedArrowId = null;
+      _highlightedArrowIds.remove(tapped.id);
       final bump = _bumpingArrows.remove(tapped.id);
       if (bump != null) {
         bump.arrow.exitDistance = 0.0;
@@ -753,7 +789,7 @@ class _PuzzleBoardState extends State<PuzzleBoard>
       widget.onArrowTap(tapped, true);
     } else {
       setState(() {
-        _highlightedArrowId = tapped.id;
+        _highlightedArrowIds.add(tapped.id);
         _startBump(tapped);
       });
       widget.onArrowTap(tapped, false);
@@ -899,8 +935,9 @@ class _PuzzleBoardState extends State<PuzzleBoard>
                         bumpingArrowIds: _bumpingArrows.keys.toSet(),
                         hiddenArrowIds: hiddenIds,
                         arrivalProgress: arrivalProgress,
-                        highlightedArrowId: _highlightedArrowId,
+                        highlightedArrowIds: _highlightedArrowIds,
                         pressedArrowId: _pressedArrowId,
+                        heldArrowId: _heldArrowId,
                         pressScale: _pressAnimation.value,
                         parallax: widget.parallax,
                       ),
@@ -1103,8 +1140,9 @@ class _ArrowCubePainter extends CustomPainter {
   final Set<int> bumpingArrowIds;
   final Set<int> hiddenArrowIds;
   final Map<int, double> arrivalProgress;
-  final int? highlightedArrowId;
+  final Set<int> highlightedArrowIds;
   final int? pressedArrowId;
+  final int? heldArrowId;
   final double pressScale;
   final Offset parallax;
 
@@ -1138,8 +1176,9 @@ class _ArrowCubePainter extends CustomPainter {
     required this.bumpingArrowIds,
     required this.hiddenArrowIds,
     required this.arrivalProgress,
-    required this.highlightedArrowId,
+    required this.highlightedArrowIds,
     required this.pressedArrowId,
+    required this.heldArrowId,
     required this.pressScale,
     this.parallax = Offset.zero,
   });
@@ -1367,6 +1406,7 @@ class _ArrowCubePainter extends CustomPainter {
     if (pressedOnFace != null) {
       _paintArrow(canvas, size, face, screen, pressedOnFace);
     }
+    _paintHoldCue(canvas, face, path, screen);
   }
 
  
@@ -1418,27 +1458,25 @@ class _ArrowCubePainter extends CustomPainter {
     return orientation.rotate(_FaceFrame.of(face).normal).z > 0.015;
   }
 
-  void _paintArrow(
-    Canvas canvas,
-    Size size,
-    CubeFace face,
-    _FaceScreen screen,
-    CanvasArrow arrow,
-  ) {
-    if (arrow.crossesEdge) {
-      _paintWrappedArrow(canvas, size, face, arrow);
-      return;
-    }
+  double _arrowScale(CanvasArrow arrow) {
+    if (arrow.exitDistance != 0.0) return 1.0;
+    return arrow.id == pressedArrowId ? pressScale : 1.0;
+  }
 
-    final isPressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
-    final scaleFactor = isPressed ? pressScale : 1.0;
-    final arrowColor =
-        arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
+  static const Color _holdColor = Color(0xFF2EE6A6);
 
+  Color _arrowFill(CanvasArrow arrow) {
+    if (arrow.id == heldArrowId && arrow.exitDistance == 0.0) return _holdColor;
+    if (highlightedArrowIds.contains(arrow.id)) return const Color(0xFFFF3B30);
+    return primaryOrange;
+  }
+
+  List<Offset>? _flatPaintPoints(CanvasArrow arrow) {
+    final scaleFactor = _arrowScale(arrow);
     final activeGrid = arrow.exitDistance > 0
         ? arrow.getSnakePathPoints(arrow.exitDistance)
         : _arrivingFlatPoints(arrow);
-    if (activeGrid.length < 2) return;
+    if (activeGrid.length < 2) return null;
 
     var points = activeGrid;
     if (arrow.exitDistance == 0 && !arrivalProgress.containsKey(arrow.id)) {
@@ -1467,13 +1505,32 @@ class _ArrowCubePainter extends CustomPainter {
       final pivot = Offset((minX + maxX) * 0.5, (minY + maxY) * 0.5);
       points = points.map((pt) => pivot + (pt - pivot) * scaleFactor).toList();
     }
+    return points;
+  }
 
+  void _paintArrow(
+    Canvas canvas,
+    Size size,
+    CubeFace face,
+    _FaceScreen screen,
+    CanvasArrow arrow,
+  ) {
+    if (arrow.crossesEdge) {
+      _paintWrappedArrow(canvas, size, face, arrow);
+      return;
+    }
+
+    final points = _flatPaintPoints(arrow);
+    if (points == null) return;
+
+    final scaleFactor = _arrowScale(arrow);
+    final coverage = _dotCoverageMetrics();
     final shaftHalf = coverage.shaftHalf * scaleFactor;
     final headLen = _headLen * scaleFactor;
     final headHalf = _headHalf * scaleFactor;
     final joined = _joinHead(points, headLen);
+    final fill = Paint()..color = _arrowFill(arrow);
 
-    final fill = Paint()..color = arrowColor;
     _paintFaceArrowRibbon(
       canvas,
       shaft: joined.shaft,
@@ -1928,9 +1985,9 @@ class _ArrowCubePainter extends CustomPainter {
           ? List<SurfacePoint>.from(arrow.route)
           : _crawledRoute(arrow, place);
     }
-    final pressed = arrow.id == pressedArrowId && arrow.exitDistance == 0.0;
-    if (!pressed) return raw;
-    return _scaleAroundSeams(raw, pressScale);
+    final scale = _arrowScale(arrow);
+    if (scale == 1.0) return raw;
+    return _scaleAroundSeams(raw, scale);
   }
 
   /// Full arrow, shifted back along its path, then crawled forward onto its mark.
@@ -2043,24 +2100,14 @@ class _ArrowCubePainter extends CustomPainter {
     return result;
   }
 
-  void _paintWrappedArrow(Canvas canvas, Size size, CubeFace face, CanvasArrow arrow) {
-    final path = _posedSurfacePath(arrow);
-    if (path.length < 2) return;
-
-    final scaleFactor =
-        arrow.id == pressedArrowId && arrow.exitDistance == 0.0 ? pressScale : 1.0;
-    final arrowColor =
-        arrow.id == highlightedArrowId ? const Color(0xFFFF3B30) : primaryOrange;
-    final fill = Paint()..color = arrowColor;
+  List<({List<Offset> grids, bool isTail, bool isHead})> _faceRuns(
+    CanvasArrow arrow,
+    CubeFace face,
+    List<SurfacePoint> path,
+  ) {
+    final scaleFactor = _arrowScale(arrow);
     final coverage = _dotCoverageMetrics();
-    final half = coverage.shaftHalf * scaleFactor;
-    final headLen = _headLen * scaleFactor;
-    final headHalf = _headHalf * scaleFactor;
-
-    Offset projectGrid(CubeFace owner, Offset grid) {
-      return _projectSurface(SurfacePoint(owner, grid), size);
-    }
-
+    final runs = <({List<Offset> grids, bool isTail, bool isHead})>[];
     var index = 0;
     while (index < path.length) {
       if (path[index].face != face) {
@@ -2088,14 +2135,39 @@ class _ArrowCubePainter extends CustomPainter {
         tailExtension: coverage.tailExtend * scaleFactor,
         headExtension: coverage.headExtend * scaleFactor,
       );
-      final joined = isHead ? _joinHead(grids, headLen) : null;
-      final shaft = joined?.shaft ?? grids;
+      runs.add((grids: grids, isTail: isTail, isHead: isHead));
+    }
+    return runs;
+  }
 
+  void _paintWrappedArrow(
+    Canvas canvas,
+    Size size,
+    CubeFace face,
+    CanvasArrow arrow,
+  ) {
+    final path = _posedSurfacePath(arrow);
+    if (path.length < 2) return;
+
+    final scaleFactor = _arrowScale(arrow);
+    final fill = Paint()..color = _arrowFill(arrow);
+    final coverage = _dotCoverageMetrics();
+    final half = coverage.shaftHalf * scaleFactor;
+    final headLen = _headLen * scaleFactor;
+    final headHalf = _headHalf * scaleFactor;
+
+    Offset projectGrid(CubeFace owner, Offset grid) {
+      return _projectSurface(SurfacePoint(owner, grid), size);
+    }
+
+    for (final run in _faceRuns(arrow, face, path)) {
+      final joined = run.isHead ? _joinHead(run.grids, headLen) : null;
+      final shaft = joined?.shaft ?? run.grids;
       _paintFaceArrowRibbon(
         canvas,
         shaft: shaft,
         head: joined,
-        hasTailCap: isTail,
+        hasTailCap: run.isTail,
         half: half,
         headHalf: headHalf,
         scaleFactor: scaleFactor,
@@ -2158,6 +2230,111 @@ class _ArrowCubePainter extends CustomPainter {
         _fillScreen(canvas, [aL, aR, bR, bL], paint);
       }
     }
+  }
+
+  /// Straight exit line for the arrow held 0.5s. Clipped to that face.
+  void _paintHoldCue(
+    Canvas canvas,
+    CubeFace face,
+    Path faceClip,
+    _FaceScreen screen,
+  ) {
+    final heldId = heldArrowId;
+    if (heldId == null) return;
+
+    CanvasArrow? arrow;
+    for (final candidate in arrows) {
+      if (candidate.id == heldId) {
+        arrow = candidate;
+        break;
+      }
+    }
+    if (arrow == null || arrow.isExited || hiddenArrowIds.contains(arrow.id)) {
+      return;
+    }
+
+    final aim = _holdAim(arrow);
+    if (aim == null || aim.face != face) return;
+
+    final width = gridCols.toDouble();
+    final height = gridRows.toDouble();
+    final dir = aim.dir;
+    var origin = aim.tip + dir * 0.08;
+    var room = _rayHitRect(origin, dir, width, height);
+    if (room < 0.42) {
+      origin = aim.tip - dir * (0.46 - room);
+      origin = Offset(
+        origin.dx.clamp(0.05, width - 0.05).toDouble(),
+        origin.dy.clamp(0.05, height - 0.05).toDouble(),
+      );
+      room = _rayHitRect(origin, dir, width, height);
+    }
+    if (room < 0.16) return;
+
+    final travel = math.max(0.0, room - 0.06);
+    if (travel < 0.12) return;
+    final exitTip = origin + dir * travel;
+
+    canvas.save();
+    canvas.clipPath(faceClip);
+    canvas.drawLine(
+      screen.map(origin),
+      screen.map(exitTip),
+      Paint()
+        ..color = _holdColor.withValues(alpha: 0.95)
+        ..strokeWidth = (screen.unit * 0.075).clamp(1.4, 2.6)
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
+  }
+
+  ({CubeFace face, Offset tip, Offset dir})? _holdAim(CanvasArrow arrow) {
+    final List<Offset> points;
+    final CubeFace face;
+    if (arrow.crossesEdge) {
+      final path = _posedSurfacePath(arrow);
+      if (path.length < 2) return null;
+      face = path.last.face;
+      ({List<Offset> grids, bool isTail, bool isHead})? head;
+      for (final run in _faceRuns(arrow, face, path)) {
+        if (run.isHead) head = run;
+      }
+      if (head == null || head.grids.length < 2) return null;
+      points = head.grids;
+    } else {
+      final flat = _flatPaintPoints(arrow);
+      if (flat == null || flat.length < 2) return null;
+      face = arrow.placedOn;
+      points = flat;
+    }
+
+    final tip = points.last;
+    var aim = Offset.zero;
+    for (var i = points.length - 2; i >= 0; i--) {
+      aim = tip - points[i];
+      if (aim.distance > 0.001) break;
+    }
+    final exit = arrow.exitDirection.unitVector;
+    final visual = aim.distance > 0.001 ? aim / aim.distance : exit;
+    final dir = (visual.dx * exit.dx + visual.dy * exit.dy) >= 0.35 ? visual : exit;
+    return (face: face, tip: tip, dir: dir);
+  }
+
+  double _rayHitRect(Offset origin, Offset dir, double width, double height) {
+    const eps = 1e-6;
+    var limit = double.infinity;
+    if (dir.dx > eps) {
+      limit = math.min(limit, (width - origin.dx) / dir.dx);
+    } else if (dir.dx < -eps) {
+      limit = math.min(limit, (0.0 - origin.dx) / dir.dx);
+    }
+    if (dir.dy > eps) {
+      limit = math.min(limit, (height - origin.dy) / dir.dy);
+    } else if (dir.dy < -eps) {
+      limit = math.min(limit, (0.0 - origin.dy) / dir.dy);
+    }
+    if (limit.isInfinite || limit.isNaN || limit <= 0) return 0;
+    return limit;
   }
 
   @override
